@@ -54,6 +54,24 @@ The Windows packaging script calls the same builder before replacing anything in
 If a native dependency embeds a path, fix its build flags or use a clean build directory
 and rerun the check. [Release workflow](../.github/workflows/release-build.yml)
 
+## Optional OpenTelemetry tracing
+
+Tracing is off by default. Set `VILICUS_OTEL=1` before starting the helper.
+See the README to [enable tracing](../README.md#enable-opentelemetry-tracing) or
+[run the tests](../README.md#run-tests).
+
+In your trace viewer, filter by service `vilicus` and follow a session with `vilicus.session.id`.
+
+- Agent spans show `gen_ai.agent.name` and, when available, `gen_ai.conversation.id`.
+- `vilicus.session.stuck` means startup timed out. It cannot detect a hang during a turn.
+- `vilicus.message.failed` with `UnconfirmedDraft` means the agent never confirmed submission.
+
+Traces omit prompts, terminal output and credentials. Vilicus cannot see model calls or token usage.
+
+The [end to end test](../README.md#run-tests) runs two `fake_claude` sessions on Windows.
+On Linux it checks a diagnostic write. Both save spans to `target/otel-spans.json`.
+[Playwright screenshots](screenshots.md#opentelemetry-traces) are optional.
+
 ## Terminal performance
 
 Click the **Performance** bar chart in the desktop sidebar to inspect local responsiveness and memory

@@ -6,3 +6,4 @@ dist/
 .benchmarks/
 # README screenshots (docs/screenshots.md) are tracked.
 !assets/screenshots/*.png
+/scripts/tests/node_modules/

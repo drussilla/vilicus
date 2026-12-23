@@ -431,7 +431,9 @@ impl Supervisor {
         } else {
             log::line(format!("starting {name}"));
         }
-        let id = match start(hub, claude, c, restart) {
+        let result =
+            crate::telemetry::Operation::Controller(restart).run(|| start(hub, claude, c, restart));
+        let id = match result {
             Ok(id) => id,
             Err(e) => {
                 log::line(format!(

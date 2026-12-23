@@ -40,3 +40,20 @@ They use only throwaway data: no real profile, machine name, pairing or phone.
 
 This shows the real pairing and handoff flow, but not a real phone's browser: check iOS Safari
 and Android Chrome by hand (see [platforms](platforms.md)).
+
+## OpenTelemetry traces
+
+With Docker running and Node.js installed, run these commands from the repository root.
+
+```sh
+cd scripts/tests
+npm ci
+npm run screenshots
+```
+
+The test exports spans to a temporary Jaeger instance. Playwright opens the
+verified traces in Chromium and saves screenshots to `target/otel-screenshots/`.
+The `fake_claude` scenario shows delivery, failed submission and startup timeout.
+Where the test runs the diagnostic scenario, it captures a single diagnostic span.
+
+To refresh the README, copy `vilicus.message.delivered.png` to `assets/screenshots/otel-trace.png`.

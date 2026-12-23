@@ -517,6 +517,7 @@ fn background(args: RunArgs, console: bool, start_web: StartWeb) -> anyhow::Resu
     ));
 
     let runtime = tokio::runtime::Runtime::new().context("starting the async runtime")?;
+    let _tracing = crate::telemetry::init();
     runtime.block_on(async move {
         let hub = Hub::new(HubConfig {
             token: token.clone(),
