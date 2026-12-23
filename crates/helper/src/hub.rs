@@ -309,6 +309,7 @@ impl Hub {
     /// after the records are loaded. Panics only if the hosts' thread or runtime can't be
     /// made; a pipe that can't be served yet is logged and tried again.
     pub fn new(mut cfg: HubConfig) -> Arc<Hub> {
+        let _span = crate::telemetry::Operation::Hub.enter();
         let clock = (cfg.clock.clone()).unwrap_or_else(|| Arc::new(SystemClock));
         let allowances_file = (cfg.claude.as_ref()).map(|c| c.dir.join("allowances.json"));
         let claude = cfg.claude.take().map(Claude::load);
@@ -1647,6 +1648,17 @@ impl Hub {
         restore: Option<(Uuid, &crate::workspace::Entry)>,
     ) -> anyhow::Result<SessionInfo> {
         let id = crate::claude::mcp_session_id(credential);
+        crate::telemetry::Operation::Spawn(id, req.claude.as_ref().map(|_| req.provider))
+            .run(|| self.launch_session(id, credential, req, restore))
+    }
+
+    fn launch_session(
+        &self,
+        id: Uuid,
+        credential: Uuid,
+        req: SpawnRequest,
+        restore: Option<(Uuid, &crate::workspace::Entry)>,
+    ) -> anyhow::Result<SessionInfo> {
         let SpawnRequest {
             command,
             cwd,
@@ -1988,7 +2000,10 @@ impl Hub {
     /// Applies a hook event to its session's record (see [`Claude::apply`]); `None` when it
     /// can't be taken (no Claude sessions here, or they stopped).
     fn apply_hook(&self, frame: &HookFrame) -> Option<Vec<(Uuid, Applied)>> {
-        let changes = self.claude.as_ref()?.apply(frame, now_ms())?;
+        let claude = self.claude.as_ref()?;
+        let span = crate::telemetry::Operation::Hook(frame.session, frame.frame).enter();
+        let changes = claude.apply(frame, now_ms())?;
+        crate::telemetry::annotate_agent(&span, claude, frame.session);
         for (id, applied) in &changes {
             self.on_claude(*id, &applied.effects);
         }
@@ -2075,6 +2090,19 @@ impl Hub {
         }
         claude.log(id, effects);
         for effect in effects {
+            use crate::telemetry::Operation;
+            let operation = match effect {
+                Effect::Stuck => Some(Operation::Stuck(id)),
+                Effect::LeftStart => Some(Operation::LeftStart(id)),
+                Effect::Ended => Some(Operation::Ended(id)),
+                Effect::Delivered(message) => Some(Operation::Delivered(id, message.id)),
+                Effect::Failed(message, reason) => Some(Operation::Failed(id, message.id, *reason)),
+                _ => None,
+            };
+            if let Some(operation) = operation {
+                let span = operation.enter();
+                crate::telemetry::annotate_agent(&span, claude, id);
+            }
             match effect {
                 Effect::Failed(message, reason) => self.on_failed(id, message.clone(), *reason),
                 Effect::LeftStart | Effect::LeftWaiting | Effect::Ended => {

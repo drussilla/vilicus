@@ -1,0 +1,10 @@
+{
+  "name": "vilicus-trace-tests",
+  "private": true,
+  "scripts": {
+    "screenshots": "playwright install chromium --only-shell && node run-trace-test.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.58.2"
+  }
+}

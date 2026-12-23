@@ -1741,6 +1741,15 @@ impl Claude {
         Some(effects)
     }
 
+    pub(crate) fn telemetry_agent(&self, id: Uuid) -> Option<(AgentProvider, Option<Uuid>)> {
+        let state = lock(&self.state);
+        let record = state.records.get(&id)?;
+        Some((
+            record.provider,
+            Uuid::parse_str(&record.claude_session).ok(),
+        ))
+    }
+
     pub fn conversation(&self, id: Uuid) -> Option<Uuid> {
         Uuid::parse_str(&lock(&self.state).records.get(&id)?.claude_session).ok()
     }

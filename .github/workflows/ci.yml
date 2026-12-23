@@ -100,6 +100,14 @@ jobs:
         id: tests
         run: cargo +stable nextest run --locked --workspace --test-threads 4 --no-fail-fast
 
+      - name: Verify OTLP delivery to Jaeger
+        if: runner.os == 'Linux'
+        env:
+          VILICUS_TEST_REPORT: /tmp/vilicus-jaeger.md
+        run: |
+          cargo +stable test --locked -p vilicus-helper --test telemetry otel_e2e -- --ignored --nocapture
+          cat "$VILICUS_TEST_REPORT" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Test documentation
         if: ${{ !cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
         run: cargo +stable test --locked --workspace --doc --no-fail-fast
