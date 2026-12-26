@@ -11,6 +11,8 @@ follow their work and flag decisions that need you.
 
 **[Download for Windows or Linux](https://github.com/drussilla/vilicus/releases/latest)** · [Get started](#get-started) · [Ask a question](https://github.com/drussilla/vilicus/discussions)
 
+**Contributors** · [Ivan Derevianko](https://github.com/drussilla) (maintainer) · [Dima Kalachniuk](https://github.com/DKalachniuk) ([macOS port](https://github.com/drussilla/vilicus/pull/40))
+
 ![Illustration of a desktop terminal, laptop and phone connected across a shared workspace](assets/vilicus-banner.jpg)
 
 ![Demo: four agents in two projects. One turns amber with a question, it is answered from a paired phone, and the agent finishes](assets/screenshots/demo.gif)
