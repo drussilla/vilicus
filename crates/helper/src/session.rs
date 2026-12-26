@@ -244,6 +244,8 @@ impl Session {
             .filter(|(name, _)| !child_env::is_private(name))
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
             .collect();
+        #[cfg(target_os = "macos")]
+        crate::unix::augment_path(&mut env);
         direnv::apply(&mut env, &spec.env);
         cmd.env_clear();
         for (name, value) in env {

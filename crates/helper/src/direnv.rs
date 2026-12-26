@@ -95,11 +95,15 @@ pub fn apply(env: &mut Vec<(String, String)>, changes: &EnvChanges) {
 /// What a session would get as its environment: this process's and the registry's, minus the
 /// helper's private variables ([`child_env::is_private`]).
 pub fn base_env() -> Vec<(String, String)> {
-    CommandBuilder::new("x")
+    #[allow(unused_mut)]
+    let mut env: Vec<(String, String)> = CommandBuilder::new("x")
         .iter_full_env_as_str()
         .filter(|(name, _)| !child_env::is_private(name))
         .map(|(name, value)| (name.to_owned(), value.to_owned()))
-        .collect()
+        .collect();
+    #[cfg(target_os = "macos")]
+    crate::unix::augment_path(&mut env);
+    env
 }
 
 /// How to run direnv.

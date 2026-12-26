@@ -49,7 +49,7 @@ impl Instance {
         )?;
         let hub = Hub::new(HubConfig {
             token,
-            hostname: std::env::var("COMPUTERNAME").unwrap_or_else(|_| "This PC".into()),
+            hostname: crate::hostname_or("This PC"),
             shell: shell::default_shell(),
             projects_file: Some(dir.join("projects.toml")),
             controllers_file: Some(dir.join("controllers.toml")),

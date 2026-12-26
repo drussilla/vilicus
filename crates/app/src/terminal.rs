@@ -269,7 +269,7 @@ pub fn show(
                     button: PointerButton::Primary,
                     pressed: true,
                     modifiers,
-                } if hovered && modifiers.ctrl && file_action.is_ok() => grid
+                } if hovered && link_modifier(modifiers) && file_action.is_ok() => grid
                     .pos_at(*pos, false)
                     .and_then(|at| {
                         selected_file(selection.as_ref(), at)
@@ -471,6 +471,12 @@ pub fn show(
                         .map(|text| (text, std::time::Instant::now()));
                 }
                 Event::Copy if after_insert => {}
+                Event::Copy if typing && mods.mac_cmd => {
+                    copy = selection
+                        .as_ref()
+                        .and_then(|s| s.text.clone())
+                        .map(|text| (text, std::time::Instant::now()));
+                }
                 _ if typing && !offline => {
                     if let Some(bytes) = event_bytes(ev, mods, app_cursor, bracketed) {
                         out.input.extend(bytes);
@@ -610,11 +616,11 @@ pub fn show(
     let at = hover_pos.and_then(|p| grid.pos_at(p, false));
     if hovered && let Some(link) = at.and_then(|at| draw_rows.hovered_link(vt, at)) {
         underline_link(&painter, &grid, link, shade(theme::ACCENT));
-        if ui.input(|i| i.modifiers.ctrl) {
+        if ui.input(|i| link_modifier(&i.modifiers)) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
     } else if hovered
-        && ui.input(|i| i.modifiers.ctrl)
+        && ui.input(|i| link_modifier(&i.modifiers))
         && let Some(link) = at.and_then(|at| {
             selected_file(selection.as_ref(), at)
                 .or_else(|| draw_rows.hovered_file(vt, at).cloned())
@@ -939,14 +945,18 @@ impl Grid {
     }
 }
 
-/// The link under `pos` when `modifiers` hold Ctrl: what a Ctrl+press opens.
+fn link_modifier(modifiers: &egui::Modifiers) -> bool {
+    modifiers.ctrl || modifiers.command
+}
+
+/// The link under `pos` when `modifiers` hold Ctrl (or Command on macOS): what a click opens.
 fn ctrl_link(
     grid: &Grid,
     vt: &vt100::Screen,
     pos: Pos2,
     modifiers: &egui::Modifiers,
 ) -> Option<Link> {
-    if !modifiers.ctrl {
+    if !link_modifier(modifiers) {
         return None;
     }
     link_at(vt, grid.pos_at(pos, false)?)
@@ -1038,6 +1048,9 @@ fn reconnecting(painter: &egui::Painter, pane: Rect) {
 /// character comes as text.
 pub fn key_bytes(key: egui::Key, m: egui::Modifiers, app_cursor: bool) -> Option<Vec<u8>> {
     use egui::Key as K;
+    if m.mac_cmd {
+        return None;
+    }
     let named = match key {
         K::Enter => Key::Enter,
         K::Tab => Key::Tab,
@@ -1067,7 +1080,7 @@ pub fn key_bytes(key: egui::Key, m: egui::Modifiers, app_cursor: bool) -> Option
         K::F12 => Key::F(12),
         _ if !m.ctrl || m.alt => return None,
         K::Space => return Some(vec![0]),
-        K::C | K::V | K::X => return None,
+        K::C | K::V | K::X if !cfg!(target_os = "macos") || m.command => return None,
         // egui has no key for `_` and `^`: it names the key they are on (of a US keyboard).
         K::Minus if m.shift => return encode_ctrl('_').map(|b| vec![b]),
         K::Num6 if m.shift => return encode_ctrl('^').map(|b| vec![b]),
@@ -1100,6 +1113,7 @@ pub fn event_bytes(
         Event::Text(text) if mods.alt && !mods.ctrl => Some(format!("\x1b{text}").into_bytes()),
         Event::Text(text) => Some(text.as_bytes().to_vec()),
         Event::Paste(text) => Some(encode_paste(text, bracketed)),
+        Event::Copy | Event::Cut if mods.mac_cmd => None,
         Event::Copy => Some(vec![0x03]),
         // Shift+Delete on Windows; Ctrl+X comes without Shift.
         Event::Cut if mods.shift => key_bytes(egui::Key::Delete, mods, app_cursor),
@@ -1213,6 +1227,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn ctrl_v_is_not_a_control_byte() {
         assert_eq!(key_bytes(egui::Key::V, Modifiers::CTRL, false), None);
@@ -1224,8 +1239,35 @@ mod tests {
             key_bytes(egui::Key::D, Modifiers::CTRL, false),
             Some(vec![4])
         );
-        assert_eq!(key_bytes(egui::Key::C, Modifiers::CTRL, false), None);
-        assert_eq!(key_bytes(egui::Key::X, Modifiers::CTRL, false), None);
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert_eq!(key_bytes(egui::Key::C, Modifiers::CTRL, false), None);
+            assert_eq!(key_bytes(egui::Key::X, Modifiers::CTRL, false), None);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(
+                key_bytes(egui::Key::C, Modifiers::CTRL, false),
+                Some(vec![3])
+            );
+            assert_eq!(
+                key_bytes(egui::Key::V, Modifiers::CTRL, false),
+                Some(vec![0x16])
+            );
+            assert_eq!(
+                key_bytes(egui::Key::X, Modifiers::CTRL, false),
+                Some(vec![0x18])
+            );
+            let cmd = Modifiers {
+                mac_cmd: true,
+                command: true,
+                ..Default::default()
+            };
+            assert_eq!(key_bytes(egui::Key::C, cmd, false), None);
+            assert_eq!(key_bytes(egui::Key::Backspace, cmd, false), None);
+            assert_eq!(event_bytes(&Event::Copy, cmd, false, false), None);
+            assert_eq!(event_bytes(&Event::Cut, cmd, false, false), None);
+        }
         assert_eq!(
             key_bytes(egui::Key::Space, Modifiers::CTRL, false),
             Some(vec![0])
@@ -1330,6 +1372,67 @@ mod tests {
         assert_eq!(
             run(&mut screen, vec![Event::Copy]),
             (vec![3], String::new())
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_cmd_c_copies_selection_and_cmd_click_opens_links_while_ctrl_c_interrupts() {
+        let ctx = egui::Context::default();
+        let mut screen = Screen::new(80, 24, 0);
+        screen.process(b"hello https://example.com");
+        let cmd = Modifiers {
+            mac_cmd: true,
+            command: true,
+            ..Default::default()
+        };
+        let run = |screen: &mut Screen, events| {
+            let raw = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let (input, full) = run_pane(&ctx, Id::unique("mac-test"), screen, raw);
+            let copied: String = copies(&full.platform_output.commands).concat();
+            let opened: Vec<String> = full
+                .platform_output
+                .commands
+                .iter()
+                .filter_map(|c| match c {
+                    egui::OutputCommand::OpenUrl(o) => Some(o.url.clone()),
+                    _ => None,
+                })
+                .collect();
+            (input, copied, opened)
+        };
+        run(&mut screen, vec![]);
+        run(&mut screen, drag(&ctx, (0, 0), (0, 4), Modifiers::NONE));
+        assert_eq!(
+            run(&mut screen, vec![Event::ModifiersChanged(cmd), Event::Copy]),
+            (vec![], "hello".to_owned(), vec![])
+        );
+        assert!(selection(&ctx).is_some(), "Cmd+C keeps the selection");
+
+        let link_pos = at(&ctx, 0, 8);
+        let (_, _, opened) = run(
+            &mut screen,
+            vec![
+                Event::PointerMoved(link_pos),
+                button(link_pos, true, cmd),
+                button(link_pos, false, cmd),
+            ],
+        );
+        assert_eq!(opened, ["https://example.com"]);
+
+        assert_eq!(
+            run(
+                &mut screen,
+                vec![
+                    Event::ModifiersChanged(Modifiers::CTRL),
+                    key(egui::Key::C, Modifiers::CTRL, true),
+                ]
+            )
+            .0,
+            vec![3]
         );
     }
 

@@ -1761,9 +1761,9 @@ fn group_header(
     _local_folder: Option<&str>,
 ) -> HeaderClicks {
     let mut clicks = HeaderClicks::default();
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     let terminal_error = ui.scope_id().with("external terminal error");
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     if let Some(error) = ui
         .ctx()
         .data(|data| data.get_temp::<String>(terminal_error))
@@ -1789,7 +1789,7 @@ fn group_header(
         let r = button_rect(rect, right, 24.0);
         let more = ui.place(r, row_button("⋯"));
         let open = egui::Popup::menu(&more).show(|ui| {
-            #[cfg(target_os = "linux")]
+            #[cfg(unix)]
             if let Some(folder) = _local_folder
                 && ui.button("Open in terminal").clicked()
             {

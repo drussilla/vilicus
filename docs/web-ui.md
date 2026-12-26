@@ -1,6 +1,6 @@
 # Phone access over the VPN
 
-Open Vilicus on the Windows or Linux computer that will serve the web UI. The gateway and
+Open Vilicus on the Windows, macOS or Linux computer that will serve the web UI. The gateway and
 browser assets are built into the desktop executable. To build it from source, run
 `cargo build --locked --release -p vilicus` (on Windows, first run `. .\scripts\dev-env.ps1`
 in PowerShell).
@@ -24,7 +24,8 @@ the updated executable.
 
 On Linux, the gateway reads the desktop's settings from
 `${XDG_CONFIG_HOME:-$HOME/.config}/vilicus` and stores its TLS identity and pairing cards under
-`${XDG_STATE_HOME:-$HOME/.local/state}/vilicus/web`.
+`${XDG_STATE_HOME:-$HOME/.local/state}/vilicus/web`. On macOS, both default to
+`~/Library/Application Support/vilicus` (`web/` for TLS identity and pairing cards).
 
 The card also has a code for manual entry. A paired browser keeps a device signing key in
 IndexedDB, so pairing survives restarts and updates. The updated browser app removes any
@@ -66,7 +67,7 @@ and update all gateways before relying on failover from a hostname bookmark.
 
 ## One phone bookmark for multiple machines
 
-Update the Vilicus background process on each Windows or Linux machine you want to serve the UI.
+Update the Vilicus background process on each Windows, macOS or Linux machine you want to serve the UI.
 Join the machines to the same Vilicus network. On **each** machine, enable web access on its own
 LAN or VPN address. Substitute that machine's reachable IP for the documentation address
 in `vilicus web --enable 192.0.2.10:7780`. Use the installed executable's full path if needed.

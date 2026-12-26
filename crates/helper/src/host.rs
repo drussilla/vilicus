@@ -295,16 +295,15 @@ fn spawn_spec(spec: StartSpec) -> SpawnSpec {
     }
 }
 
-/// Linux exposes the shell's working directory even when it uses a custom prompt.
+/// Unix exposes the shell's working directory even when it uses a custom prompt.
 #[cfg(unix)]
 async fn track_directory(pid: u32, file: PathBuf, session: std::sync::Weak<Session>) {
-    let source = format!("/proc/{pid}/cwd");
     let mut previous = PathBuf::new();
     while session
         .upgrade()
         .is_some_and(|s| s.status() == SessionStatus::Running)
     {
-        if let Ok(dir) = fs::read_link(&source)
+        if let Some(dir) = crate::unix::process_cwd(pid)
             && dir != previous
             && let Some(text) = dir.to_str()
             && crate::config::write_atomic(&file, text).is_ok()

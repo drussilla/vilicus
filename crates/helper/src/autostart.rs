@@ -1285,12 +1285,12 @@ pub fn start_host(exe: &Path, args: &[OsString]) -> io::Result<HostProcess> {
     Ok(HostProcess { pid, child })
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 pub fn install(exe: &Path) -> io::Result<String> {
     install_desktop_entry(exe, &autostart_file(), &autostart_icon())
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn install_desktop_entry(exe: &Path, path: &Path, icon: &Path) -> io::Result<String> {
     let executable = exe
         .to_str()
@@ -1324,17 +1324,17 @@ fn install_desktop_entry(exe: &Path, path: &Path, icon: &Path) -> io::Result<Str
     Ok(command)
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn autostart_file() -> std::path::PathBuf {
     crate::unix::xdg("XDG_CONFIG_HOME", ".config").join("autostart/vilicus.desktop")
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn autostart_icon() -> std::path::PathBuf {
     config::config_dir().join("autostart-icon.svg")
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 pub fn uninstall() -> io::Result<()> {
     for path in [autostart_file(), autostart_icon()] {
         match std::fs::remove_file(path) {
@@ -1345,7 +1345,7 @@ pub fn uninstall() -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, unix, not(target_os = "macos")))]
 #[test]
 fn desktop_entry_uses_the_installed_icon() {
     let dir = tempfile::tempdir().unwrap();
@@ -1357,6 +1357,90 @@ fn desktop_entry_uses_the_installed_icon() {
     assert!(text.contains(&format!("\nIcon={}\n", icon.display())));
     assert!(text.contains(&format!("\nExec={command}\n")));
     assert_eq!(std::fs::read_to_string(icon).unwrap(), crate::icon::SVG);
+}
+
+#[cfg(target_os = "macos")]
+const LAUNCH_AGENT_LABEL: &str = "io.github.drussilla.vilicus";
+
+#[cfg(target_os = "macos")]
+pub fn install(exe: &Path) -> io::Result<String> {
+    install_launch_agent(exe, &autostart_file())
+}
+
+#[cfg(target_os = "macos")]
+fn install_launch_agent(exe: &Path, path: &Path) -> io::Result<String> {
+    let executable = exe
+        .to_str()
+        .ok_or_else(|| io::Error::other("executable path is not UTF-8"))?;
+    if executable.contains(['\n', '\r', '\0']) {
+        return Err(io::Error::other(
+            "executable path contains a control character",
+        ));
+    }
+    let escaped = executable
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;");
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    let plist = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         <plist version=\"1.0\">\n\
+         <dict>\n\
+         \t<key>Label</key>\n\
+         \t<string>{LAUNCH_AGENT_LABEL}</string>\n\
+         \t<key>ProgramArguments</key>\n\
+         \t<array>\n\
+         \t\t<string>{escaped}</string>\n\
+         \t\t<string>background</string>\n\
+         \t</array>\n\
+         \t<key>RunAtLoad</key>\n\
+         \t<true/>\n\
+         \t<key>LimitLoadToSessionType</key>\n\
+         \t<string>Aqua</string>\n\
+         \t<key>ProcessType</key>\n\
+         \t<string>Interactive</string>\n\
+         </dict>\n\
+         </plist>\n"
+    );
+    config::write_atomic(path, &plist)?;
+    Ok(run_command(exe))
+}
+
+#[cfg(target_os = "macos")]
+fn autostart_file() -> std::path::PathBuf {
+    std::env::home_dir()
+        .expect("cannot determine home directory")
+        .join("Library/LaunchAgents")
+        .join(format!("{LAUNCH_AGENT_LABEL}.plist"))
+}
+
+#[cfg(target_os = "macos")]
+pub fn uninstall() -> io::Result<()> {
+    match std::fs::remove_file(autostart_file()) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn launch_agent_plist_escapes_executable_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let plist = dir
+        .path()
+        .join("LaunchAgents/io.github.drussilla.vilicus.plist");
+    let exe = dir.path().join("My Apps & <Tools>/vilicus's \"bin\"");
+    let command = install_launch_agent(&exe, &plist).unwrap();
+    assert_eq!(command, run_command(&exe));
+    let text = std::fs::read_to_string(&plist).unwrap();
+    assert!(text.contains("<string>io.github.drussilla.vilicus</string>"));
+    assert!(text.contains("&amp; &lt;Tools&gt;/vilicus&apos;s &quot;bin&quot;</string>"));
+    assert!(text.contains("<string>background</string>"));
+    assert!(text.contains("<key>RunAtLoad</key>\n\t<true/>"));
+    assert!(text.contains("<string>Interactive</string>"));
 }
 
 #[cfg(unix)]

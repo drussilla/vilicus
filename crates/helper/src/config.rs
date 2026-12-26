@@ -27,7 +27,9 @@ pub fn config_dir() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
         .join("vilicus");
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
+    return crate::unix::xdg("XDG_CONFIG_HOME", "Library/Application Support").join("vilicus");
+    #[cfg(all(unix, not(target_os = "macos")))]
     crate::unix::xdg("XDG_CONFIG_HOME", ".config").join("vilicus")
 }
 

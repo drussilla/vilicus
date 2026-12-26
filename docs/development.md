@@ -21,7 +21,7 @@ On Windows, first run `. .\scripts\dev-env.ps1` in PowerShell when using the pro
 ## Continuous integration
 
 For pushes and pull requests to `main`, [CI](../.github/workflows/ci.yml) builds, tests and
-lints on GitHub-hosted Windows x64 and Ubuntu x64 machines. Each platform runs
+lints on GitHub-hosted Windows x64, Ubuntu x64 and macOS ARM64 machines. Each platform runs
 `cargo nextest run --locked --workspace --test-threads 4 --no-fail-fast` in isolated test
 processes, `cargo test --locked --workspace --doc` for doctests and
 `cargo clippy --locked --workspace --all-targets -- -D warnings`. Separate Ubuntu jobs check

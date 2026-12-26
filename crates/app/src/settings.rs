@@ -295,6 +295,8 @@ impl Settings {
             );
             if cfg!(windows) {
                 hint(ui, "Checks GitHub at startup and every six hours.");
+            } else if cfg!(target_os = "macos") {
+                hint(ui, "Download and install macOS updates manually.");
             } else {
                 hint(ui, "Download and install Linux updates manually.");
             }

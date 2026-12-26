@@ -117,8 +117,8 @@ See [Restoring work after a restart](workspace-restore.md) for session recovery.
 
 - **Drag** over the console to select text; it is copied when you release the button, and a
   short "Copied" note shows. **Ctrl+C** still goes to the program as an interrupt: the text is
-  already copied on release. **Ctrl+Insert** copies the shown selection again; it never
-  interrupts. In Claude Code (which takes the mouse itself) hold **Shift** while
+  already copied on release. **Ctrl+Insert** (and **Cmd+C** on macOS) copies the shown selection
+  again; it never interrupts. In Claude Code (which takes the mouse itself) hold **Shift** while
   dragging, and for **double-click** (a word) and **triple-click** (a line) too. **Shift+drag**
   copies each displayed row on its own line, including blank lines and rows wrapped at the
   edge of the console. While you are
@@ -129,15 +129,15 @@ See [Restoring work after a restart](workspace-restore.md) for session recovery.
   while the window is in the background is dropped. Claude Code also runs PowerShell's
   `Set-Clipboard` on the computer the session runs on, and shows its note whether that worked or
   not. Programs can't read the clipboard through the console.
-- **Ctrl+click** a link to open it in the default browser; the pane takes that click even when
+- **Ctrl+click** (or **Cmd+click** on macOS) a link to open it in the default browser; the pane takes that click even when
   the program has the mouse. Only `http://` and `https://` links that are visible as text are
   found; a link hidden behind other text isn't seen. A `localhost` link printed by a remote
   session opens on this computer, not on the remote one.
-- **Ctrl+click a file path** to open it on this computer. For names with spaces, you can select the
+- **Ctrl+click a file path** (or **Cmd+click** on macOS) to open it on this computer. For names with spaces, you can select the
   full path first, then Ctrl+click inside the highlight. Downloads start immediately. Relative
   paths use the session’s last recorded directory or its launch directory. If the file can’t
   be opened there, enter the source folder and choose **Retry**.
-- **Ctrl+Shift+click a file path** to copy its full path. A note beside the pointer shows the path
+- **Ctrl+Shift+click a file path** (or **Cmd+Shift+click** on macOS) to copy its full path. A note beside the pointer shows the path
   that was copied. Relative paths are looked up in the same folders, then in the one the session
   started in. If there is no such file, the note says so and the clipboard keeps what it had. A
   `:line` ending isn't copied. For a session on another computer it is the path on that computer.

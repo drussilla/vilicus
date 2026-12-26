@@ -5,7 +5,7 @@
 [![CI on main](https://github.com/drussilla/vilicus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/drussilla/vilicus/actions/workflows/ci.yml)
 
 Vilicus is a native Rust app for managing Claude Code, Codex CLI and shell sessions. Open a terminal on your
-Windows or Linux desktop, close the window, and pick up the same session from another computer
+Windows, macOS or Linux desktop, close the window, and pick up the same session from another computer
 or your phone over a LAN or VPN. An agent running inside Vilicus can start other agents,
 follow their work and flag decisions that need you.
 
@@ -45,7 +45,7 @@ Both tools run Claude Code and Codex and support remote sessions. The difference
 
 Windows may warn about an unknown publisher, because `vilicus.exe` isn't code-signed. You can [check the download](docs/installation.md#download) against the release's checksums first.
 
-Prefer to build it yourself? Follow the [build instructions](CONTRIBUTING.md#getting-the-code-building).
+Prefer to build it yourself, or running on macOS? Follow the [build instructions](CONTRIBUTING.md#getting-the-code-building) and [macOS setup notes](docs/installation.md#macos-desktop).
 
 **Before starting an agent**, review [agent permissions](docs/agents.md) and the [trust model](docs/security-model.md).
 The first root controller starts with **Skip permissions** enabled. New tasks also default to this setting.

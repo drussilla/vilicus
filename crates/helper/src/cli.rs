@@ -249,7 +249,7 @@ fn execute(cli: Cli, console: bool, start_web: StartWeb) -> anyhow::Result<()> {
         #[cfg(windows)]
         Command::SpawnHost(args) => spawn_host(&args),
         #[cfg(unix)]
-        Command::SpawnHost(_) => bail!("Linux starts session hosts directly"),
+        Command::SpawnHost(_) => bail!("Unix platforms start session hosts directly"),
         Command::UpdateWatch(args) => {
             watch::run_real(&args);
             Ok(())
@@ -505,12 +505,7 @@ fn background(args: RunArgs, console: bool, start_web: StartWeb) -> anyhow::Resu
             println!("Token: {token}");
         }
     }
-    #[cfg(windows)]
-    let hostname = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "unknown".into());
-    #[cfg(unix)]
-    let hostname = std::fs::read_to_string("/proc/sys/kernel/hostname")
-        .map(|name| name.trim().to_owned())
-        .unwrap_or_else(|_| "unknown".into());
+    let hostname = crate::hostname_or("unknown");
     log::line(format!(
         "vilicus {} starting on {addr} as {hostname}, shell {shell}",
         env!("CARGO_PKG_VERSION")

@@ -643,7 +643,7 @@ fn is_codex(pid: u32) -> bool {
 
 #[cfg(unix)]
 fn runs(pid: u32, name: &str) -> bool {
-    std::fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|exe| is_program(&exe, name))
+    crate::unix::process_exe(pid).is_some_and(|exe| is_program(&exe, name))
 }
 
 /// Whether `exe`, a `/proc/<pid>/exe` link, is program `name`, also when its file was replaced
@@ -681,9 +681,8 @@ fn only_child((shell, started): (u32, u64)) -> Option<(u32, u64)> {
     if !crate::claude::process_running(shell, started) {
         return None;
     }
-    let tasks = std::fs::read_to_string(format!("/proc/{shell}/task/{shell}/children")).ok()?;
-    let mut candidates = tasks.split_whitespace().filter_map(|pid| {
-        let pid = pid.parse().ok()?;
+    let children = crate::unix::child_pids(shell)?;
+    let mut candidates = children.into_iter().filter_map(|pid| {
         let process = crate::unix::process(pid)?;
         if process.parent != shell
             || process.started < started

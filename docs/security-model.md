@@ -65,7 +65,7 @@ See [agents](agents.md).
 
 Everything stays on your machines; Vilicus has no server and sends nothing elsewhere. Windows
 paths are shown; on Linux the same files live under `~/.config/vilicus` and
-`~/.local/state/vilicus`.
+`~/.local/state/vilicus`, and on macOS under `~/Library/Application Support/vilicus`.
 
 | File | Contents | Sensitive |
 | --- | --- | --- |

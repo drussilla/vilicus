@@ -718,7 +718,7 @@ fn codex_mcp_args(exe: &Path, argv: Vec<&str>, id: Uuid) -> Vec<String> {
     let env_vars = if cfg!(windows) {
         r#"["APPDATA","LOCALAPPDATA","COMPUTERNAME","VILICUS_MCP_KEY","VILICUS_DIAGNOSTICS"]"#
     } else {
-        r#"["HOME","XDG_CONFIG_HOME","VILICUS_MCP_KEY","VILICUS_DIAGNOSTICS"]"#
+        r#"["HOME","XDG_CONFIG_HOME","XDG_STATE_HOME","VILICUS_MCP_KEY","VILICUS_DIAGNOSTICS"]"#
     };
     vec![
         "-c".to_owned(),

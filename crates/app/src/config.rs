@@ -133,10 +133,7 @@ pub fn local_machine(helper_toml: &Path) -> MachineConfig {
     let listen = vilicus_helper::config::load_options(helper_toml)
         .ok()
         .and_then(|o| o.listen);
-    let name = std::env::var("COMPUTERNAME")
-        .ok()
-        .filter(|n| !n.trim().is_empty())
-        .unwrap_or_else(|| "This PC".to_owned());
+    let name = vilicus_helper::hostname_or("This PC");
     machines::local_machine(listen.as_deref(), helper_token(helper_toml), name)
 }
 

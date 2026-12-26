@@ -48,7 +48,7 @@ const KEY_PENDING_CLOSES: &str = "pending_closes";
 const KEY_FORMS: &str = "forms";
 /// This computer's name, as the helper reports it as `hostname`.
 pub fn computer_name() -> String {
-    std::env::var("COMPUTERNAME").unwrap_or_default()
+    vilicus_helper::hostname_or("")
 }
 
 /// The exe to restart into: the local machine's, when this window has a build and the local
@@ -1851,6 +1851,22 @@ fn install_fonts(ctx: &egui::Context) {
         FontFamily::Proportional,
         false,
     );
+    #[cfg(target_os = "macos")]
+    {
+        let apple_symbols = PathBuf::from("/System/Library/Fonts/Apple Symbols.ttf");
+        add(
+            "apple-symbols",
+            apple_symbols.clone(),
+            FontFamily::Monospace,
+            false,
+        );
+        add(
+            "apple-symbols-ui",
+            apple_symbols,
+            FontFamily::Proportional,
+            false,
+        );
+    }
     ctx.set_fonts(fonts);
 }
 
@@ -2223,6 +2239,24 @@ mod tests {
         ] {
             assert!(!restart_checked(&window, Path::new(exe)), "{exe}");
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_fonts_layout_interface_and_agent_symbols() {
+        let ctx = egui::Context::default();
+        install_fonts(&ctx);
+        let mut laid_out = false;
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let galley = ui.painter().layout_no_wrap(
+                "Vilicus ◐ ⚠ ✻ ⏺".to_owned(),
+                egui::FontId::monospace(14.0),
+                egui::Color32::WHITE,
+            );
+            laid_out = galley.size().x > 0.0 && galley.size().y > 0.0;
+        })
+        .drop_without_applying_deltas();
+        assert!(laid_out);
     }
 
     #[test]

@@ -51,3 +51,18 @@ mod workspace;
 pub use feed::check as check_entry;
 pub use hub::{Hub, HubConfig};
 pub use server::serve;
+
+/// This computer's name, matching what the helper reports on login.
+pub fn hostname_or(fallback: &str) -> String {
+    if let Ok(name) = std::env::var("COMPUTERNAME") {
+        let trimmed = name.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_owned();
+        }
+    }
+    #[cfg(unix)]
+    if let Some(name) = unix::hostname() {
+        return name;
+    }
+    fallback.to_owned()
+}

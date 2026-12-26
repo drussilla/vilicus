@@ -103,14 +103,29 @@ pub fn default_shell() -> String {
     std::env::var("SHELL")
         .ok()
         .filter(|shell| !shell.is_empty())
-        .unwrap_or_else(|| "/bin/sh".into())
+        .unwrap_or_else(|| {
+            if cfg!(target_os = "macos") && std::path::Path::new("/bin/zsh").exists() {
+                "/bin/zsh".into()
+            } else {
+                "/bin/sh".into()
+            }
+        })
 }
 
 #[cfg(unix)]
-pub fn shell_args(_shell: &str, command: &str) -> Vec<String> {
-    if command.trim().is_empty() {
-        Vec::new()
-    } else {
-        vec!["-c".into(), command.into()]
+pub fn shell_args(shell: &str, command: &str) -> Vec<String> {
+    if !command.trim().is_empty() {
+        return vec!["-c".into(), command.into()];
     }
+    #[cfg(target_os = "macos")]
+    if matches!(
+        std::path::Path::new(shell)
+            .file_name()
+            .and_then(|name| name.to_str()),
+        Some("zsh" | "bash" | "sh" | "fish" | "ksh")
+    ) {
+        return vec!["-l".into()];
+    }
+    let _ = shell;
+    Vec::new()
 }

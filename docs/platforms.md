@@ -12,6 +12,7 @@ check a combination.
 | Windows x64 | `vilicus-…-windows-x64.zip` | Build and tests (Windows Server 2022, MSVC) | 9 Dec 2026, development build (not the full checklist): projects, tasks, shell sessions and the live terminal in the `test-onboarding` window | Tray, automatic updates |
 | Windows ARM64 | `vilicus-…-windows-arm64.zip` | **No** (built by the release workflow only) | Not recorded yet | Developed on Snapdragon X; tray, automatic updates |
 | Linux x64 | `vilicus-…-linux-x64.tar.gz` | Build and tests (Ubuntu 24.04) | Not recorded yet | No tray and no automatic updates; Wayland and X11 |
+| macOS ARM64 | Source build (`cargo build --locked --release -p vilicus`) | Build and tests (macOS 15, Apple Silicon) | Development build on Apple Silicon: desktop window, `test-onboarding`, projects, `zsh` sessions, helper restart reattach and embedded HTTPS web UI | No menu bar icon, signed bundle or automatic updates yet; Intel (`x86_64-apple-darwin`) cross-checked |
 
 ## Phone and browser (web UI)
 

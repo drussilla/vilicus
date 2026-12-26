@@ -45,6 +45,36 @@ directly. It checks your helper's port and the default port (7777). For a machin
 port, use **Join by address** with that machine's IP and port, then compare the codes in both
 windows. Linux builds are updated manually. The tray and automatic binary updater are Windows features.
 
+## macOS desktop
+
+Prebuilt macOS archives aren't published yet. Build the native executable with the Xcode Command
+Line Tools (`xcode-select --install`) and a current Rust toolchain (`rustup`):
+
+```sh
+cargo build --locked --release -p vilicus
+./target/release/vilicus
+```
+
+Opening the window starts the background process automatically. Put the `vilicus` binary at a
+permanent path and turn on **Settings → Start at login** (or run `vilicus install`) to write the
+per-user LaunchAgent at `~/Library/LaunchAgents/io.github.drussilla.vilicus.plist`;
+`vilicus uninstall` removes it. Closing the window or restarting `vilicus background` leaves
+running PTY sessions alive in their own `vilicus session-host` processes, and they reconnect when
+the helper starts again.
+
+By default, settings, logs and web pairing state live under
+`~/Library/Application Support/vilicus` (`helper.toml`, `helper.log`, `web/`), while
+`XDG_CONFIG_HOME` and `XDG_STATE_HOME` are still honored when set. Command sessions start an
+interactive login shell (`$SHELL`, `/bin/zsh` or `/bin/sh`) and include standard Homebrew and
+user binary directories (`/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, `~/.cargo/bin`)
+on `PATH` when present so installed `claude`, `codex` and `direnv` CLIs are found even when the
+helper starts from `launchd`. In a local project's **⋯** menu, **Open in terminal** opens
+`Terminal.app` at the project folder (set `VILICUS_TERMINAL` to override).
+
+**Find machines** uses LAN broadcasts and known ARP neighbors; across a VPN or subnet, use
+**Join by address**. macOS builds are updated manually from source (no menu bar icon, signed
+bundle or automatic binary updater yet).
+
 ## Install on Windows
 
 For a local build, follow the [Windows setup instructions](../CONTRIBUTING.md#getting-the-code-building)
@@ -214,7 +244,7 @@ machines outside the network) are not, so rely on the VPN for those and keep tok
 Choose **Settings → Check for updates** to verify the latest signed GitHub release manifest
 and compare its build ID with the running window. On Windows, **Install update** asks
 the background process to check again and apply an eligible update. Click **Restart**
-when the update is ready. On Linux, use **GitHub Releases** to download the new version.
+when the update is ready. On Linux and macOS, update manually from **GitHub Releases** or a fresh source build.
 Development builds without an ID can look up the latest release and need a manual install.
 
 On Windows, each background part checks the [latest stable GitHub Release](https://github.com/drussilla/vilicus/releases/latest)
@@ -224,7 +254,7 @@ download fails, Vilicus logs the error and tries again at the next check.
 
 - **Eligibility** depends on the build ID shown when you hover over a machine in the sidebar.
   The background part skips older and equal builds and builds that failed on this PC.
-  Development builds without an ID (`cargo build`, `cargo run`) skip checks. Linux updates
+  Development builds without an ID (`cargo build`, `cargo run`) skip checks. Linux and macOS updates
   remain manual.
 - **Downloads** start with the [signed release manifest](signed-updates.md). After verifying
   the publisher's signature, Vilicus downloads the ZIP for its processor type and checks

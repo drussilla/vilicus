@@ -5,6 +5,52 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[cfg(target_os = "macos")]
+pub fn open(folder: &Path) -> io::Result<()> {
+    if !folder.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "Project folder does not exist.",
+        ));
+    }
+    if let Some(configured) = std::env::var_os("VILICUS_TERMINAL").filter(|value| !value.is_empty())
+    {
+        let is_bundle = Path::new(&configured)
+            .extension()
+            .and_then(OsStr::to_str)
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("app"));
+        if !is_bundle {
+            match launch(&configured, folder) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                result => return result,
+            }
+        }
+        return open_macos_app(&configured, folder);
+    }
+    open_macos_app(OsStr::new("Terminal"), folder)
+}
+
+#[cfg(target_os = "macos")]
+fn open_macos_app(app: &OsStr, folder: &Path) -> io::Result<()> {
+    let status = Command::new("/usr/bin/open")
+        .arg("-a")
+        .arg(app)
+        .arg(folder)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("Could not open terminal application {:?}.", app),
+        ))
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn open(folder: &Path) -> io::Result<()> {
     let configured = std::env::var_os("VILICUS_TERMINAL").filter(|value| !value.is_empty());
     let desktop = std::env::var_os("TERMINAL");
@@ -102,8 +148,8 @@ mod tests {
             thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(
-            fs::read_to_string(marker).unwrap().trim_end(),
-            project.to_str().unwrap()
+            fs::canonicalize(fs::read_to_string(marker).unwrap().trim_end()).unwrap(),
+            fs::canonicalize(&project).unwrap()
         );
     }
 }

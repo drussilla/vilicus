@@ -101,10 +101,7 @@ pub fn main(mut args: Vec<OsString>) -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let name = std::env::var("COMPUTERNAME")
-        .ok()
-        .filter(|n| !n.trim().is_empty())
-        .unwrap_or_else(|| "This PC".to_owned());
+    let name = vilicus_helper::hostname_or("This PC");
     let own_session = match std::env::var_os("VILICUS_SESSION") {
         Some(id) => match id.to_str().and_then(|id| id.trim().parse().ok()) {
             Some(id) => Some(id),

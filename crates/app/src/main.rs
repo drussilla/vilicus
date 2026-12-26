@@ -6,7 +6,7 @@ mod autofit;
 mod config;
 mod controller_form;
 mod downloads;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 mod external_terminal;
 mod factory;
 mod feed_view;
@@ -236,6 +236,16 @@ fn start_window(exe: &Path) -> std::io::Result<()> {
 }
 
 fn run_onboarding_test() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(unix)]
+    let dir = tempfile::Builder::new()
+        .prefix("vilicus-onboarding-")
+        .tempdir_in("/tmp")
+        .or_else(|_| {
+            tempfile::Builder::new()
+                .prefix("vilicus-onboarding-")
+                .tempdir()
+        })?;
+    #[cfg(not(unix))]
     let dir = tempfile::Builder::new()
         .prefix("vilicus-onboarding-")
         .tempdir()?;

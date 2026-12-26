@@ -16,6 +16,14 @@ cargo build --locked --workspace
 cargo run -p vilicus
 ```
 
+**macOS (Apple Silicon and Intel):** install the Xcode Command Line Tools (`xcode-select --install`)
+and Rust with `rustup`, then build and run:
+
+```sh
+cargo build --locked --workspace
+cargo run -p vilicus
+```
+
 **Windows x64:** install Rust with `rustup` (MSVC toolchain) and Visual Studio Build Tools with
 the C++ workload, which is what CI uses. Then run the same `cargo` commands.
 
@@ -33,7 +41,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 ```
 
-CI builds, tests and lints on GitHub-hosted Windows x64 and Linux x64 runners.
+CI builds, tests and lints on GitHub-hosted Windows x64, Linux x64 and macOS ARM64 runners.
 Mention in the pull request which system you tested on.
 
 Tests must never touch your real profile: they use scratch names for pipes, mutexes and

@@ -78,7 +78,7 @@ impl Fleet {
         let local = local_machine(
             helper.listen.as_deref(),
             helper.token,
-            std::env::var("COMPUTERNAME").unwrap_or_else(|_| "This PC".into()),
+            vilicus_helper::hostname_or("This PC"),
         );
         let mut list = MachineList::new(
             local,

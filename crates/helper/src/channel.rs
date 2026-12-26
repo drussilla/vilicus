@@ -444,7 +444,8 @@ mod unix {
     }
 
     pub fn scratch_pipe_name(_tag: &str) -> String {
-        socket(&format!("{}.sock", uuid::Uuid::new_v4())).expect("Vilicus runtime directory")
+        socket(&format!("{}.sock", uuid::Uuid::new_v4().simple()))
+            .expect("Vilicus runtime directory")
     }
 
     pub struct Listener {

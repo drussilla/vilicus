@@ -308,7 +308,41 @@ fn default_targets(port: u16) -> Vec<SocketAddr> {
             }
         }
     }
+    #[cfg(target_os = "macos")]
+    if let Ok(out) = std::process::Command::new("/usr/sbin/arp")
+        .arg("-an")
+        .output()
+        && out.status.success()
+        && let Ok(table) = std::str::from_utf8(&out.stdout)
+    {
+        for ip in macos_arp_neighbors(table) {
+            for target_port in [port, DEFAULT_PORT] {
+                let target = SocketAddr::from((ip, target_port));
+                if !targets.contains(&target) {
+                    targets.push(target);
+                }
+            }
+        }
+    }
     targets
+}
+
+#[cfg(target_os = "macos")]
+fn macos_arp_neighbors(table: &str) -> impl Iterator<Item = Ipv4Addr> + '_ {
+    table
+        .lines()
+        .filter(|line| !line.contains("(incomplete)"))
+        .filter_map(|line| {
+            let (_, rest) = line.split_once('(')?;
+            let (ip, rest) = rest.split_once(") at ")?;
+            let hw = rest.split_whitespace().next()?;
+            if hw.eq_ignore_ascii_case("ff:ff:ff:ff:ff:ff") {
+                return None;
+            }
+            let ip: Ipv4Addr = ip.parse().ok()?;
+            (!ip.is_loopback() && !ip.is_broadcast()).then_some(ip)
+        })
+        .take(64)
 }
 
 #[cfg(target_os = "linux")]
@@ -486,6 +520,19 @@ mod tests {
 192.0.2.3        0x1         0x6         02:00:00:00:00:03     *        eth0";
         assert_eq!(
             arp_neighbors(table).collect::<Vec<_>>(),
+            [Ipv4Addr::new(192, 0, 2, 1), Ipv4Addr::new(192, 0, 2, 3)]
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_unicast_targets_only_use_resolved_neighbors() {
+        let table = "? (192.0.2.1) at 8:36:c9:78:35:2d on en0 ifscope [ethernet]
+? (192.0.2.2) at (incomplete) on en0 ifscope [ethernet]
+? (192.0.2.255) at ff:ff:ff:ff:ff:ff on en0 ifscope [ethernet]
+? (192.0.2.3) at 8c:85:80:42:d6:80 on en0 ifscope [ethernet]";
+        assert_eq!(
+            macos_arp_neighbors(table).collect::<Vec<_>>(),
             [Ipv4Addr::new(192, 0, 2, 1), Ipv4Addr::new(192, 0, 2, 3)]
         );
     }

@@ -73,7 +73,10 @@ pub fn default_file() -> PathBuf {
         .unwrap_or_else(std::env::temp_dir)
         .join("vilicus")
         .join("helper.log");
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
+    return crate::unix::xdg("XDG_STATE_HOME", "Library/Application Support")
+        .join("vilicus/helper.log");
+    #[cfg(all(unix, not(target_os = "macos")))]
     crate::unix::xdg("XDG_STATE_HOME", ".local/state").join("vilicus/helper.log")
 }
 

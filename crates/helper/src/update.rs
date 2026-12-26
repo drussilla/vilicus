@@ -181,16 +181,22 @@ fn download(name: &str, limit: u64, timeout_secs: u64) -> anyhow::Result<Vec<u8>
 pub fn latest_build() -> anyhow::Result<BuildId> {
     let (_, manifest, build) =
         fetch_manifest(&Keys::publisher(), |name, limit| download(name, limit, 30))?;
-    let os = if cfg!(windows) {
-        WINDOWS
-    } else {
-        vilicus_release::LINUX
-    };
+    let os = release_os().context("No release for this platform")?;
     ensure!(
         manifest.entry(os, Arch::current()).is_some(),
         "No release for this platform"
     );
     Ok(build)
+}
+
+fn release_os() -> Option<&'static str> {
+    if cfg!(windows) {
+        Some(WINDOWS)
+    } else if cfg!(target_os = "linux") {
+        Some(vilicus_release::LINUX)
+    } else {
+        None
+    }
 }
 
 fn fetch_manifest(
@@ -969,5 +975,13 @@ mod tests {
         expected.sort();
         assert_eq!(names(dir.path()), expected);
         drop(held);
+    }
+
+    #[test]
+    fn release_os_matches_manifest_platforms() {
+        assert_eq!(
+            release_os().is_some(),
+            cfg!(windows) || cfg!(target_os = "linux")
+        );
     }
 }
