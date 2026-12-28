@@ -34,6 +34,14 @@ jobs:
       - name: Test browser gateway discovery
         run: node --test crates/web/tests/gateways.mjs
 
+      # The same on every platform, so they run once here.
+      - name: Test issue pickup, PR merge decisions and signing key handling
+        shell: pwsh
+        run: |
+          ./scripts/tests/claim-issue.ps1
+          ./scripts/tests/merge-issue-pr.ps1
+          ./scripts/tests/signing-key.ps1
+
   dependencies:
     name: Dependencies (cargo-deny)
     runs-on: ubuntu-24.04
@@ -71,18 +79,25 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
       RUST_BACKTRACE: "1"
+      # What the dependency cache holds: public crate downloads and compiled crates, never
+      # cargo's credentials or the rest of target/.
+      DEPENDENCY_CACHE: |
+        ~/.cargo/registry/index
+        ~/.cargo/registry/cache
+        target/debug/.fingerprint
+        target/debug/build
+        target/debug/deps
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Test issue pickup, PR merge decisions and signing key handling
+      # Its build-release.ps1 checks only run on Windows.
+      - name: Test signing key handling
+        if: runner.os == 'Windows'
         shell: pwsh
-        run: |
-          ./scripts/tests/claim-issue.ps1
-          ./scripts/tests/merge-issue-pr.ps1
-          ./scripts/tests/signing-key.ps1
+        run: ./scripts/tests/signing-key.ps1
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
@@ -91,7 +106,25 @@ jobs:
           sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev libudev-dev pkg-config
 
       - name: Install stable Rust
-        run: rustup toolchain install stable --profile minimal --component clippy
+        id: rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          version=$(rustc +stable --version | awk '{ print $2 "-" substr($3, 2) }')
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # Pull requests run contributor code, so they only read this cache: the last steps of this
+      # job save it, on main alone. A new Rust version starts afresh; other dependency changes
+      # start from the latest cache. The release workflow never uses a cache.
+      - name: Restore compiled dependencies
+        id: dependencies
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.DEPENDENCY_CACHE }}
+          key: deps-v1-${{ matrix.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml') }}
+          restore-keys: |
+            deps-v1-${{ matrix.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-
 
       - name: Build workspace
         id: build
@@ -119,5 +152,19 @@ jobs:
         run: cargo +stable test --locked --workspace --doc --no-fail-fast
 
       - name: Clippy
+        id: clippy
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: cargo +stable clippy --locked --workspace --all-targets -- -D warnings
+
+      # The workspace's own crates are always built, so they stay out of the cache.
+      - name: Remove the workspace's own build output
+        id: trim
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.clippy.outcome == 'success' && steps.dependencies.outputs.cache-hit != 'true' }}
+        run: cargo +stable clean --workspace
+
+      - name: Save compiled dependencies
+        if: ${{ !cancelled() && steps.trim.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.DEPENDENCY_CACHE }}
+          key: ${{ steps.dependencies.outputs.cache-primary-key }}

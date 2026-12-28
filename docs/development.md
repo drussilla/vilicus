@@ -26,6 +26,12 @@ lints on GitHub-hosted Windows x64, Ubuntu x64 and macOS ARM64 machines. Each pl
 processes, `cargo test --locked --workspace --doc` for doctests and
 `cargo clippy --locked --workspace --all-targets -- -D warnings`. Separate Ubuntu jobs check
 `cargo fmt --all --check` and dependencies against [`deny.toml`](../deny.toml) with cargo-deny.
+The formatting job also tests the issue pickup, pull request merge and signing key scripts.
+
+Each platform caches its compiled dependencies. Runs on `main` save the cache and pull requests
+only read it. After a dependency update, runs start from the latest cache and compile what
+changed. After a Rust update, they compile everything again until `main` saves a new cache.
+Release archives are always built without a cache.
 
 The [crate map and build notes](../CLAUDE.md) describe the workspace, and the [trust model](security-model.md) explains who can connect to what. Controller behavior across two real machines has a [manual checklist](#checking-it-by-hand).
 
