@@ -11,7 +11,7 @@ follow their work and flag decisions that need you.
 
 **[Downloads](https://github.com/drussilla/vilicus/releases/latest)** · [Mac setup](docs/installation.md#macos-desktop) · [Get started](#get-started) · [Ask a question](https://github.com/drussilla/vilicus/discussions)
 
-**Contributors** · [Ivan Derevianko](https://github.com/drussilla) (maintainer) · [Dima Kalachniuk](https://github.com/DKalachniuk) ([macOS port](https://github.com/drussilla/vilicus/pull/40))
+**Contributors** · [Ivan Derevianko](https://github.com/drussilla) (maintainer) · [Dima Kalachniuk](https://github.com/DKalachniuk) ([macOS port](https://github.com/drussilla/vilicus/pull/40)) · [Borys Generalov](https://github.com/bgener) ([OpenTelemetry tracing](https://github.com/drussilla/vilicus/pull/37))
 
 ![Illustration of a desktop terminal, laptop and phone connected across a shared workspace](assets/vilicus-banner.jpg)
 
