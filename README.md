@@ -63,6 +63,70 @@ It lets agents run commands without approval and disables the Codex sandbox. Use
 - [Tested platforms](docs/platforms.md)
 - [Build, test and benchmark Vilicus](docs/development.md)
 
+## Run tests
+
+After [setting up the build tools](CONTRIBUTING.md#getting-the-code-building), run
+`cargo test --locked --workspace` from the repository root for the full default suite.
+For just the tracing unit tests, run `cargo test --locked -p vilicus-helper --lib telemetry`.
+
+On Windows, run the agent lifecycle test with two simulated Claude processes.
+It checks a startup stall, recovery, successful delivery and a failed submission.
+It needs no Docker or API keys.
+
+```sh
+cargo test --locked -p vilicus-helper --test telemetry agent_lifecycle
+```
+
+With Docker running, `otel_e2e` verifies exported spans through the Jaeger query API
+and saves them to `target/otel-spans.json`. Testcontainers manages the temporary
+instance. The test runs without a browser or Node.js.
+
+```sh
+cargo test --locked -p vilicus-helper --test telemetry otel_e2e -- --ignored --nocapture
+```
+
+## Enable OpenTelemetry tracing
+
+Tracing is off by default. Quit Vilicus from the tray, then set `VILICUS_OTEL=1`
+and point `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` at your OTLP/HTTP trace endpoint.
+Use HTTPS for remote collectors. Vilicus disables tracing if the selected URL is
+invalid or either OTLP header variable is set to a nonempty value over HTTP.
+Redirects are disabled. `OTEL_SDK_DISABLED=true` overrides the opt-in.
+Start the helper with `cargo run --locked -p vilicus -- background`.
+
+While tracing is enabled, sessions do not inherit the shared or trace-specific OTLP
+endpoint, headers, protocol, timeout or compression settings. Set these separately
+in the project environment if an agent needs its own exporter. Other agent settings
+such as `OTEL_SERVICE_NAME` still pass through.
+
+<details>
+<summary>Local example with Jaeger and Docker</summary>
+
+```sh
+docker run --rm -d --name vilicus-jaeger -p 127.0.0.1:4318:4318 -p 127.0.0.1:16686:16686 jaegertracing/jaeger:2.17.0
+```
+
+Use `http://127.0.0.1:4318/v1/traces` as the endpoint.
+If your shell sets `HTTP_PROXY` or `ALL_PROXY` and you want a direct connection,
+add `127.0.0.1` and `localhost` to `NO_PROXY`.
+[Open Jaeger](http://127.0.0.1:16686) to view traces.
+Run `docker stop vilicus-jaeger` when done.
+
+</details>
+
+Leave the helper running. Open Vilicus in another terminal with `cargo run --locked -p vilicus`
+and start a session. In your trace viewer, filter by service `vilicus` and use
+`vilicus.session.id` to follow the session across traces.
+
+This Jaeger example shows a `fake_claude` delivery span under the hook that confirmed it.
+[Capture the screenshots](docs/screenshots.md#opentelemetry-traces).
+
+![Jaeger shows vilicus.message.delivered under vilicus.hook.apply with the agent and conversation ID](assets/screenshots/otel-trace.png)
+
+To turn tracing off, stop the helper with Ctrl+C and restart Vilicus from a fresh
+shell without `VILICUS_OTEL`. See [tracing details](docs/development.md#optional-opentelemetry-tracing)
+for exported fields, privacy and how to inspect test traces.
+
 ## Contributing
 
 Issues and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). For questions and

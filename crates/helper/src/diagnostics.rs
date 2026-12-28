@@ -102,6 +102,10 @@ pub fn report_observed(dir: &Path, controller: Uuid, worker: Uuid) {
 }
 
 fn append(dir: &Path, id: Uuid, event: &DiagnosticEvent) -> io::Result<()> {
+    crate::telemetry::Operation::Diagnostic(id, event).run(|| write_event(dir, id, event))
+}
+
+fn write_event(dir: &Path, id: Uuid, event: &DiagnosticEvent) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);

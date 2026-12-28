@@ -26,6 +26,13 @@ async fn sessions_do_not_inherit_claude_code_or_helper_variables() {
         ("Claude_Code_Session_Attended", "1"),
         ("VILICUS_TOKEN", "secret-token"),
         ("VILICUS_DETACHED", "1"),
+        ("VILICUS_OTEL", "1"),
+        ("OTEL_EXPORTER_OTLP_HEADERS", "x-test=private"),
+        (
+            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+            "http://localhost:4318/v1/traces",
+        ),
+        ("OTEL_SERVICE_NAME", "agent"),
         // An ordinary variable and a Claude Code setting still reach the session.
         ("VILICUS_TEST_KEPT", "kept"),
         ("CLAUDE_CODE_USE_BEDROCK", "bedrock"),
@@ -40,7 +47,9 @@ async fn sessions_do_not_inherit_claude_code_or_helper_variables() {
         command: "Write-Output \"env:<$env:VILICUS_TEST_KEPT><$env:CLAUDE_CODE_USE_BEDROCK>\
                   [$env:CLAUDECODE][$env:CLAUDE_PID][$env:CLAUDE_CODE_SESSION_ID]\
                   [$env:CLAUDE_CODE_CHILD_SESSION][$env:CLAUDE_CODE_MESSAGING_TOKEN]\
-                  [$env:CLAUDE_CODE_SESSION_ATTENDED][$env:VILICUS_TOKEN][$env:VILICUS_DETACHED]\""
+                  [$env:CLAUDE_CODE_SESSION_ATTENDED][$env:VILICUS_TOKEN][$env:VILICUS_DETACHED]\
+                  [$env:VILICUS_OTEL][$env:OTEL_EXPORTER_OTLP_HEADERS]\
+                  [$env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT]<$env:OTEL_SERVICE_NAME>\""
             .into(),
         cols: 120,
         rows: 30,
@@ -67,5 +76,5 @@ async fn sessions_do_not_inherit_claude_code_or_helper_variables() {
             other => panic!("no output: {other:?}; screen: {text}"),
         }
     };
-    assert_eq!(line, "env:<kept><bedrock>[][][][][][][][]");
+    assert_eq!(line, "env:<kept><bedrock>[][][][][][][][][][][]<agent>");
 }

@@ -8,3 +8,4 @@ dist/
 !assets/screenshots/*.png
 # The card for links to the repository.
 !assets/social-preview.png
+/scripts/tests/node_modules/
