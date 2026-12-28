@@ -10,10 +10,12 @@ vilicus-term = { path = "../term" }
 vilicus-build = { path = "../build" }
 vilicus-release = { path = "../release" }
 anyhow.workspace = true
-opentelemetry = { version = "0.31", default-features = false, features = ["trace"] }
-opentelemetry_sdk = { version = "0.31", default-features = false, features = ["trace"] }
-opentelemetry-otlp = { version = "0.31", default-features = false, features = ["trace", "http-proto", "reqwest-blocking-client", "reqwest-rustls"] }
-reqwest = { version = "0.12", default-features = false, features = ["blocking"] }
+opentelemetry = { version = "0.32", default-features = false, features = ["trace"] }
+opentelemetry_sdk = { version = "0.32.1", default-features = false, features = ["trace"] }
+opentelemetry-otlp = { version = "0.32", default-features = false, features = ["trace", "http-proto"] }
+opentelemetry-http = { version = "0.32", default-features = false }
+async-trait = "0.1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls-native-roots"] }
 tokio.workspace = true
 uuid.workspace = true
 tokio-tungstenite.workspace = true
@@ -80,11 +82,11 @@ doc = false
 [dev-dependencies]
 rcgen = "0.14"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
-opentelemetry-proto = { version = "0.31", default-features = false, features = ["gen-tonic-messages", "trace"] }
+opentelemetry-proto = { version = "0.32", default-features = false, features = ["gen-tonic-messages", "trace"] }
 prost = "0.14"
 testcontainers = { version = "0.29", default-features = false, features = ["blocking", "http_wait_plain"] }
 time = { version = "0.3", features = ["formatting"] }
-opentelemetry_sdk = { version = "0.31", features = ["testing"] }
+opentelemetry_sdk = { version = "0.32.1", features = ["testing"] }
 image = { version = "0.25", default-features = false, features = ["ico", "png"] }
 vilicus-release = { path = "../release", features = ["test-util"] }
 vilicus-build = { path = "../build", features = ["test-util"] }
