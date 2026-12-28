@@ -439,6 +439,22 @@ impl Hub {
         Some((session.info().cwd, false))
     }
 
+    /// Where files uploaded for session `id` go: its project's folder here, or its current one
+    /// when it has no project (or one this computer doesn't have).
+    pub(crate) fn upload_destination(&self, id: Uuid) -> Option<crate::upload::Destination> {
+        let (cwd, _) = self.file_base(id)?;
+        let info = self.hosts.get(id)?.info();
+        let project = info.project.as_deref().map(crate::projects::key);
+        let folder = self
+            .projects()
+            .into_iter()
+            .find_map(|p| (Some(crate::projects::key(&p.name)) == project).then_some(p.folder));
+        Some(crate::upload::Destination {
+            root: folder.unwrap_or(cwd).into(),
+            session: info.task,
+        })
+    }
+
     /// All sessions, oldest first. Never waits on a host.
     pub fn list(&self) -> Vec<SessionInfo> {
         let mut list: Vec<_> = self.hosts.all().iter().map(|s| s.info()).collect();

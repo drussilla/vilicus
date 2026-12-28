@@ -9,6 +9,8 @@ use vilicus_client::{
     download::{Download, FileTarget, Progress},
 };
 
+use crate::uploads::Uploads;
+
 const CARD_DELAY: Duration = Duration::from_millis(400);
 
 #[derive(Default)]
@@ -86,8 +88,9 @@ impl Downloads {
         }
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, client: Option<&Client>) {
-        if self.jobs.is_empty() {
+    /// The cards at the bottom right, those of `uploads` below the downloads.
+    pub fn show(&mut self, ctx: &egui::Context, client: Option<&Client>, uploads: &mut Uploads) {
+        if self.jobs.is_empty() && uploads.is_empty() {
             return;
         }
         egui::Area::new(egui::Id::unique("terminal-file-downloads"))
@@ -102,6 +105,7 @@ impl Downloads {
                     .max_height(max_height)
                     .show(ui, |ui| {
                         self.jobs.retain_mut(|job| job.show(ui, client));
+                        uploads.show(ui, client);
                     });
             });
     }
@@ -330,7 +334,9 @@ mod tests {
                     )),
                     ..Default::default()
                 };
-                let out = ctx.run_ui(raw, |ui| downloads.show(ui.ctx(), None));
+                let out = ctx.run_ui(raw, |ui| {
+                    downloads.show(ui.ctx(), None, &mut Uploads::default())
+                });
                 action_positions = out
                     .shapes
                     .iter()

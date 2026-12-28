@@ -299,7 +299,7 @@ one line an hour.
   input in it, also while it is in front. It shows the same session or feed again, stays
   minimized if it was, and leaves the keyboard to the program you are using.
 - **The window waits** while a restart could lose something: an open dialog, menu or sidebar form,
-  a reply or address you typed, a download card, a computer joining the network, selected text,
+  a reply or address you typed, a download card, an unfinished or failed upload, a computer joining the network, selected text,
   or a terminal scrolled back. It tries each build once by itself. If the new file fails its
   check, the window stays open with the **Restart** button.
 - **Windows trial and rollback:** the new background part has 10 minutes to prove itself. It must come up

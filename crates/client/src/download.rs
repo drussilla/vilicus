@@ -9,7 +9,10 @@ use tokio::{
     sync::{mpsc, oneshot, watch},
     task::JoinHandle,
 };
-use vilicus_protocol::{FILE_CHUNK_SIZE, FileReply, FileRequest, Uuid};
+use vilicus_protocol::{
+    FEATURE_FILE_DOWNLOADS, FILE_CHUNK_SIZE, FileReply, FileRequest, Uuid,
+    files::{component, place_free, plain_folder},
+};
 
 use crate::{
     Client, MachineConfig, Wake,
@@ -155,7 +158,13 @@ impl Client {
                 if !local && (config.key.is_none() || config.id.is_none()) {
                     return Err("Join the machine network to look up files on this machine".into());
                 }
-                let mut conn = file_connection(&config, last.as_deref(), was_relayed).await?;
+                let mut conn = file_connection(
+                    &config,
+                    last.as_deref(),
+                    was_relayed,
+                    FEATURE_FILE_DOWNLOADS,
+                )
+                .await?;
                 find(&mut conn, session, path, launch).await
             };
             let found = tokio::time::timeout(LOOKUP_TIMEOUT, find)
@@ -258,7 +267,13 @@ async fn receive(
     if !target.local && (config.key.is_none() || config.id.is_none()) {
         return Err("Join the machine network to download over an encrypted connection".into());
     }
-    let mut conn = file_connection(&config, last.as_deref(), was_relayed).await?;
+    let mut conn = file_connection(
+        &config,
+        last.as_deref(),
+        was_relayed,
+        FEATURE_FILE_DOWNLOADS,
+    )
+    .await?;
     let transfer = Uuid::new_v4();
     let mut base_override = None;
     let (path, name, size) = loop {
@@ -355,40 +370,6 @@ async fn receive(
     tokio::task::block_in_place(|| publish(partial, &folder, &name)).map_err(|e| e.to_string())
 }
 
-fn component(value: &str, fallback: &str) -> String {
-    let value = value.trim().trim_end_matches([' ', '.']);
-    if value.is_empty() {
-        return fallback.into();
-    }
-    let mut name = value
-        .chars()
-        .map(|c| {
-            if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect::<String>();
-    let stem = name
-        .split('.')
-        .next()
-        .unwrap_or("")
-        .trim_end()
-        .to_ascii_uppercase();
-    if matches!(
-        stem.as_str(),
-        "CON" | "NUL" | "PRN" | "AUX" | "CONIN$" | "CONOUT$"
-    ) || ["COM", "LPT"].iter().any(|prefix| {
-        stem.strip_prefix(prefix).is_some_and(|s| {
-            s.len() == 1 && s.as_bytes()[0].is_ascii_digit() || matches!(s, "¹" | "²" | "³")
-        })
-    }) {
-        name.insert(0, '_');
-    }
-    name
-}
-
 fn task_folder(downloads: &Path, target: &FileTarget) -> io::Result<PathBuf> {
     fs::create_dir_all(downloads)?;
     let mut folder = downloads.to_owned();
@@ -397,52 +378,22 @@ fn task_folder(downloads: &Path, target: &FileTarget) -> io::Result<PathBuf> {
         component(target.project.as_deref().unwrap_or(""), "Other sessions"),
         component(target.task.as_deref().unwrap_or(""), "Unnamed session"),
     ] {
-        folder.push(name);
-        match fs::create_dir(&folder) {
-            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
-            _ => {}
-        }
-        // Reject links and junctions in these three app-controlled path components.
-        let meta = fs::symlink_metadata(&folder)?;
-        #[cfg(windows)]
-        let redirected = {
-            use std::os::windows::fs::MetadataExt;
-            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-            meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-        };
-        #[cfg(not(windows))]
-        let redirected = meta.is_symlink();
-        if redirected || !meta.is_dir() {
-            return Err(io::Error::other(
-                "Download destination is not a local folder",
-            ));
-        }
+        // Links and junctions in these three app-controlled path components are refused.
+        folder = plain_folder(&folder, &name)?.0;
     }
     Ok(folder)
 }
 
 fn publish(mut partial: NamedTempFile, folder: &Path, name: &str) -> io::Result<PathBuf> {
     partial.as_file_mut().sync_all()?;
-    let path = Path::new(name);
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(name);
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| format!(".{e}"))
-        .unwrap_or_default();
-    for n in 0u64.. {
-        let dest = if n == 0 {
-            folder.join(name)
-        } else {
-            folder.join(format!("{stem} ({n}){ext}"))
-        };
-        match partial.persist_noclobber(&dest) {
-            Ok(_) => return Ok(dest),
-            Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => partial = e.file,
-            Err(e) => return Err(e.error),
-        }
-    }
-    unreachable!()
+    let mut partial = Some(partial);
+    place_free(folder, name, |dest| {
+        let file = partial.take().expect("kept while its name is taken");
+        file.persist_noclobber(dest).map(drop).map_err(|e| {
+            partial = Some(e.file);
+            e.error
+        })
+    })
 }
 
 #[cfg(test)]

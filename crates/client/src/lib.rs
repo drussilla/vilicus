@@ -17,6 +17,7 @@ mod connection;
 pub mod download;
 pub mod machines;
 pub mod update;
+pub mod upload;
 
 use std::{
     collections::HashMap,

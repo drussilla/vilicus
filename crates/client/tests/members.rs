@@ -593,6 +593,116 @@ fn terminal_file_download_through_a_relay_preserves_bytes_and_task_folder() {
     assert_eq!(found, Some(Ok(archive.display().to_string())));
 }
 
+/// An upload's end: the paths, or why it failed after which paths.
+fn uploaded(job: &vilicus_client::upload::Upload) -> Result<Vec<String>, (String, Vec<String>)> {
+    use vilicus_client::upload::Stage;
+    let mut end = None;
+    eventually("the upload's end", TIMEOUT, || {
+        let progress = job.progress();
+        end = match progress.stage {
+            Stage::Finished => Some(Ok(progress.stored)),
+            Stage::Failed(reason) => Some(Err((reason, progress.stored))),
+            _ => None,
+        };
+        end.is_some()
+    });
+    end.unwrap()
+}
+
+/// Files dropped on a session of the laptop, which is reached through a relay: into the
+/// project's folder there.
+#[test]
+fn terminal_file_upload_through_a_relay_goes_to_the_projects_folder() {
+    let net = home_and_laptop();
+    let c = TestClient::machines(vec![
+        machine("Home", net.home.addr, TOKEN),
+        laptop_from_home(&net, &[&dead()]),
+    ]);
+    wait_for(&c, 1, connected, TIMEOUT);
+    let project = tempfile::tempdir().unwrap();
+    let folder = project.path().to_str().unwrap();
+    let atlas = vilicus_protocol::ProjectInfo {
+        name: "Atlas".into(),
+        color: "#7C6CF2".into(),
+        folder: folder.into(),
+        direnv: false,
+        description: String::new(),
+    };
+    c.client.set_project(1, atlas, None, false);
+    wait_for(&c, 1, |s| !s.projects.is_empty(), TIMEOUT);
+    c.client.spawn_task(1, "atlas", "Fix login", "", 80, 24);
+    wait_for(&c, 1, |s| s.spawned.is_some(), TIMEOUT);
+    let session = c.client.lock(1).spawned.unwrap();
+    let here = tempfile::tempdir().unwrap();
+    let data: Vec<u8> = (0..700_000).map(|i| (i % 251) as u8).collect();
+    let (report, empty) = (here.path().join("a report.pdf"), here.path().join("empty"));
+    std::fs::write(&report, &data).unwrap();
+    std::fs::write(&empty, []).unwrap();
+    let there = project.path().join("upload").join("Fix login");
+    let at = |name: &str| there.join(name).display().to_string();
+    let files = vec![report.clone(), empty];
+    let first = uploaded(&c.client.upload(1, session, files));
+    assert_eq!(first, Ok(vec![at("a report.pdf"), at("empty")]));
+    // A second one of that name replaces nothing.
+    std::fs::write(&report, b"new").unwrap();
+    let again = uploaded(&c.client.upload(1, session, vec![report]));
+    assert_eq!(again, Ok(vec![at("a report (1).pdf")]));
+    assert_eq!(std::fs::read(at("a report.pdf")).unwrap(), data);
+    assert_eq!(std::fs::read(at("a report (1).pdf")).unwrap(), b"new");
+    assert_eq!(std::fs::read(at("empty")).unwrap(), b"");
+}
+
+#[test]
+fn terminal_file_upload_cancelled_or_refused_leaves_nothing_behind() {
+    use vilicus_client::upload::Stage;
+    let dir = tempfile::tempdir().unwrap();
+    let alpha = Helper::start_network("alpha", &dir.path().join("alpha.toml"), None, None);
+    let address = alpha.addr.to_string();
+    let config = member("Alpha", &alpha.key(), alpha.machine_id(), &[&address]);
+    let c = TestClient::machines(vec![config, machine("Token only", alpha.addr, TOKEN)]);
+    wait_for(&c, 0, connected, TIMEOUT);
+    // Without a project the session's own folder is used.
+    let folder = tempfile::tempdir().unwrap();
+    c.client.spawn(0, "", folder.path().to_str(), 80, 24);
+    wait_for(&c, 0, |s| s.spawned.is_some(), TIMEOUT);
+    let session = c.client.lock(0).spawned.unwrap();
+    let here = tempfile::tempdir().unwrap();
+    let small = here.path().join("small.txt");
+    std::fs::write(&small, b"small").unwrap();
+
+    // A folder among the files: nothing is sent, not even the file before it.
+    let with_folder = vec![small.clone(), here.path().to_owned()];
+    let (reason, stored) = uploaded(&c.client.upload(0, session, with_folder)).unwrap_err();
+    assert!(reason.contains("is a folder"), "{reason}");
+    assert!(stored.is_empty());
+    // Without the network key the file never leaves this computer.
+    let (reason, _) = uploaded(&c.client.upload(1, session, vec![small.clone()])).unwrap_err();
+    assert!(reason.contains("Join the machine network"), "{reason}");
+    let (reason, _) =
+        uploaded(&c.client.upload(0, Uuid::new_v4(), vec![small.clone()])).unwrap_err();
+    assert!(reason.contains("no longer available"), "{reason}");
+    assert!(folder.path().read_dir().unwrap().next().is_none());
+
+    let large = here.path().join("large.bin");
+    let file = std::fs::File::create(&large).unwrap();
+    file.set_len(512 * 1024 * 1024).unwrap();
+    let there = folder.path().join("upload").join("Unnamed session");
+    let count = || there.read_dir().map_or(0, Iterator::count);
+    let job = c.client.upload(0, session, vec![small, large]);
+    eventually("the second file on its way", TIMEOUT, || {
+        let progress = job.progress();
+        assert!(
+            !matches!(progress.stage, Stage::Failed(_) | Stage::Finished),
+            "{progress:?}"
+        );
+        // The first file, the ignore file and the partial one.
+        progress.stored.len() == 1 && count() == 3
+    });
+    drop(job);
+    eventually("the partial file is gone", TIMEOUT, || count() == 2);
+    assert_eq!(std::fs::read(there.join("small.txt")).unwrap(), b"small");
+}
+
 #[test]
 fn an_unreachable_member_is_reached_through_the_local_relay() {
     let net = home_and_laptop();

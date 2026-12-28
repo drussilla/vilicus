@@ -4,6 +4,7 @@ mod action_log;
 pub mod automation;
 pub mod cron;
 pub mod factory;
+pub mod files;
 pub use action_log::{ActionRecord, ActionSource, LogQuery};
 pub mod performance;
 mod session_updates;
@@ -93,6 +94,12 @@ pub const FEATURE_SESSION_DIAGNOSTICS: &str = "session_diagnostics";
 pub const FEATURE_ACTION_LOG: &str = "action_log";
 pub const FEATURE_FILE_DOWNLOADS: &str = "terminal_file_downloads";
 pub const FILE_CHUNK_SIZE: usize = 32 * 1024;
+/// The helper takes files for a session (`FileRequest::Create`). Like downloads only over an
+/// encrypted member connection or from this computer's window.
+pub const FEATURE_FILE_UPLOADS: &str = "terminal_file_uploads";
+/// The most bytes in one `FileRequest::Write`. Each waits for its answer, so a small piece is
+/// slow over a VPN; as base64 it stays well inside the helper's message limit.
+pub const UPLOAD_PIECE: usize = 256 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -105,6 +112,21 @@ pub enum FileRequest {
     Read {
         offset: u64,
     },
+    /// A file of `size` bytes comes for `session`, into its project's `upload` folder. Answered
+    /// `Ready`. The rest are for helpers with `FEATURE_FILE_UPLOADS`.
+    Create {
+        session: Uuid,
+        name: String,
+        size: u64,
+    },
+    /// Its next bytes, at most `UPLOAD_PIECE`. Answered `Ready` with the offset after them.
+    Write {
+        offset: u64,
+        #[serde(with = "b64")]
+        data: Vec<u8>,
+    },
+    /// All of it was sent. Answered `Stored`; a file that isn't finished is discarded.
+    Finish,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -124,6 +146,14 @@ pub enum FileReply {
         data: Vec<u8>,
     },
     Complete,
+    /// The helper takes the bytes from `offset` on.
+    Ready {
+        offset: u64,
+    },
+    /// The uploaded file's full path on the helper's computer.
+    Stored {
+        path: String,
+    },
     Failed {
         reason: String,
     },
@@ -1769,6 +1799,23 @@ impl ServerMsg {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Other builds read these: only add to them.
+    #[test]
+    fn upload_messages_keep_their_shape() {
+        let write = FileRequest::Write {
+            offset: 3,
+            data: b"abc".to_vec(),
+        };
+        let json = r#"{"action":"write","offset":3,"data":"YWJj"}"#;
+        assert_eq!(serde_json::to_string(&write).unwrap(), json);
+        assert_eq!(serde_json::from_str::<FileRequest>(json).unwrap(), write);
+        let finish = serde_json::to_string(&FileRequest::Finish).unwrap();
+        assert_eq!(finish, r#"{"action":"finish"}"#);
+        let stored = FileReply::Stored { path: "/a".into() };
+        let json = serde_json::to_string(&stored).unwrap();
+        assert_eq!(json, r#"{"state":"stored","path":"/a"}"#);
+    }
 
     #[test]
     fn schedules_without_a_permission_choice_keep_the_old_rule() {

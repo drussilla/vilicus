@@ -152,3 +152,16 @@ See [Restoring work after a restart](workspace-restore.md) for session recovery.
   lasting over 400 ms show progress and **Cancel** at the bottom right, including after switching
   sessions. Supported documents open with their associated app. For other file types, choose
   **Show in folder**. Local sessions open the original file.
+- **Drop files on the window** to give them to the shown session. For a session on another
+  computer of your network, they are uploaded to `upload/<session name>/` in the project's folder
+  there (without a project, in the session's current folder). Existing files are never replaced:
+  a second `log.txt` becomes `log (1).txt`. When all are uploaded, their full paths on that
+  computer are copied and typed into the session you dropped them on, also when you have switched
+  to another one. Enter isn't pressed. A card at the bottom right shows progress with **Cancel**,
+  then the paths with **Copy** and **Insert**.
+  - A path that a shell could split or change is typed in quotes.
+  - For a session on this computer nothing is copied: the path of the file you dropped is used.
+  - Vilicus puts a `.gitignore` in each session folder it makes under `upload`, so Git doesn't
+    list the files. It never deletes uploads.
+  - Folders can't be uploaded. Both computers need a Vilicus version with uploads.
+  - On Linux, dropping files needs an X11 session; it doesn't work under Wayland.

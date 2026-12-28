@@ -1027,6 +1027,10 @@ async fn run<S: Transport>(
         && features
             .iter()
             .any(|f| f == vilicus_protocol::FEATURE_FILE_DOWNLOADS);
+    let file_uploads = (secure || with_key)
+        && features
+            .iter()
+            .any(|f| f == vilicus_protocol::FEATURE_FILE_UPLOADS);
     let mut helper_features = vec![FEATURE_PROJECTS.to_owned()];
     if folder_browser {
         helper_features.push(vilicus_protocol::FEATURE_FOLDER_BROWSER.into());
@@ -1036,6 +1040,9 @@ async fn run<S: Transport>(
     }
     if file_downloads {
         helper_features.push(vilicus_protocol::FEATURE_FILE_DOWNLOADS.into());
+    }
+    if file_uploads {
+        helper_features.push(vilicus_protocol::FEATURE_FILE_UPLOADS.into());
     }
     if wants_session_updates {
         helper_features.push(vilicus_protocol::FEATURE_SESSION_UPDATES.to_owned());
@@ -1182,6 +1189,7 @@ async fn run<S: Transport>(
     }
     let wants = Wants {
         file_downloads,
+        file_uploads,
         performance,
         projects: wants_projects,
         folder_browser,
@@ -1622,6 +1630,7 @@ async fn until_rekeyed(hub: &Hub, key: Option<&NetworkKey>) {
 #[derive(Clone, Copy)]
 struct Wants {
     file_downloads: bool,
+    file_uploads: bool,
     folder_browser: bool,
     performance: bool,
     projects: bool,
@@ -1681,19 +1690,26 @@ async fn handle_requests<S: Transport>(
         let reply = match reader.read(msg) {
             Ok(Some(Ok(request))) => {
                 if let ClientMsg::TerminalFile { transfer, action } = request {
-                    let reply = if wants.file_downloads {
+                    use vilicus_protocol::FileRequest;
+                    let allowed = match &action {
+                        FileRequest::Resolve { .. } | FileRequest::Read { .. } => {
+                            wants.file_downloads
+                        }
+                        _ => wants.file_uploads,
+                    };
+                    let reply = if allowed {
                         let hub = hub.clone();
                         let previous = file.take();
-                        let (source, reply) = blocking(move || {
+                        let (open, reply) = blocking(move || {
                             crate::terminal_file::handle(&hub, previous, transfer, action)
                         })
                         .await;
-                        file = source;
+                        file = open;
                         file_deadline = Instant::now() + Duration::from_secs(300);
                         reply
                     } else {
                         vilicus_protocol::FileReply::Failed {
-                            reason: "File downloads require a local or encrypted member connection"
+                            reason: "File transfers require a local or encrypted member connection"
                                 .into(),
                         }
                     };

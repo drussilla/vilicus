@@ -6,9 +6,15 @@ use std::{
 };
 use vilicus_protocol::{FILE_CHUNK_SIZE, FileReply, FileRequest, Uuid};
 
-use crate::hub::Hub;
+use crate::{hub::Hub, upload::Sink};
 
-/// One open file per authenticated connection. The client requests the next chunk
+/// The one open file of an authenticated connection: sent to the client, or received from it.
+pub(crate) enum Open {
+    Source(Source),
+    Sink(Sink),
+}
+
+/// A file being sent. The client requests the next chunk
 /// after writing the previous one. Disconnecting releases the handle.
 pub(crate) struct Source {
     id: Uuid,
@@ -103,10 +109,10 @@ impl Source {
 
 pub(crate) fn handle(
     hub: &Hub,
-    previous: Option<Source>,
+    previous: Option<Open>,
     id: Uuid,
     action: FileRequest,
-) -> (Option<Source>, FileReply) {
+) -> (Option<Open>, FileReply) {
     let fail = |reason: &str| {
         (
             None,
@@ -143,7 +149,7 @@ pub(crate) fn handle(
             let (source, size, error) = match Source::open(id, &target) {
                 Ok(source) => {
                     let size = source.size;
-                    (Some(source), size, None)
+                    (Some(Open::Source(source)), size, None)
                 }
                 Err(e) => (None, 0, Some(e.to_string())),
             };
@@ -160,13 +166,47 @@ pub(crate) fn handle(
             )
         }
         FileRequest::Read { offset } => {
-            let Some(mut file) = previous.filter(|f| f.id == id) else {
-                return fail("File offer expired. Retry the download");
+            let mut file = match previous {
+                Some(Open::Source(file)) if file.id == id => file,
+                _ => return fail("File offer expired. Retry the download"),
             };
             match file.read(offset) {
                 Ok(FileReply::Complete) => (None, FileReply::Complete),
-                Ok(chunk) => (Some(file), chunk),
+                Ok(chunk) => (Some(Open::Source(file)), chunk),
                 Err(e) => fail(&e.to_string()),
+            }
+        }
+        FileRequest::Create {
+            session,
+            name,
+            size,
+        } => {
+            let Some(to) = hub.upload_destination(session) else {
+                return fail("Session is no longer available");
+            };
+            match Sink::create(id, &to, &name, size) {
+                Ok(sink) => (Some(Open::Sink(sink)), FileReply::Ready { offset: 0 }),
+                Err(e) => fail(&e.to_string()),
+            }
+        }
+        FileRequest::Write { .. } | FileRequest::Finish => {
+            let mut sink = match previous {
+                Some(Open::Sink(sink)) if sink.id == id => sink,
+                _ => return fail("The upload expired. Retry it"),
+            };
+            if let FileRequest::Write { offset, data } = action {
+                match sink.write(offset, &data) {
+                    Ok(offset) => (Some(Open::Sink(sink)), FileReply::Ready { offset }),
+                    Err(e) => fail(&e.to_string()),
+                }
+            } else {
+                match sink.finish() {
+                    Ok(path) => {
+                        let path = path.display().to_string();
+                        (None, FileReply::Stored { path })
+                    }
+                    Err(e) => fail(&e.to_string()),
+                }
             }
         }
     }

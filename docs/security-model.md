@@ -32,6 +32,10 @@ Notes:
 - **Connections that don't log in** are closed after 10 seconds, and at most 128 from other
   computers (32 per address) are served at once. This computer's windows, controllers and web
   gateway have an allowance of their own, so others can't lock them out.
+- **Dropped files** go to another computer only over an encrypted connection between members (or
+  its relay), never with a token alone. The receiving computer chooses the folder, makes the
+  name safe, refuses an `upload` folder that is a link, and never replaces a file. A cancelled
+  upload leaves no partial file.
 - **The web gateway** is off until you enable it, and listens only on the address you choose.
   An optional [HTTPS hostname](web-ui.md#use-an-https-hostname) adds one exact browser
   origin. A reverse proxy terminating HTTPS can read pairing codes, terminal contents

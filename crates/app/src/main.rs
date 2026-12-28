@@ -25,6 +25,7 @@ mod switching;
 mod terminal;
 mod theme;
 mod tree;
+mod uploads;
 mod web_ui;
 
 use std::{

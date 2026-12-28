@@ -201,6 +201,7 @@ pub struct App {
     performance: Performance,
     settings: crate::settings::Settings,
     downloads: crate::downloads::Downloads,
+    uploads: crate::uploads::Uploads,
     path_copy: crate::path_copy::PathCopy,
     client: Option<Client>,
     config_error: Option<String>,
@@ -424,6 +425,38 @@ impl Selection {
     }
 }
 
+/// Session `id` of machine `m` to drop files on, or why it can't take them.
+fn upload_target(
+    client: &Client,
+    m: usize,
+    id: Uuid,
+    sel: &Selection,
+) -> Result<crate::uploads::Target, String> {
+    let machine = &sel.machine;
+    if sel.offline {
+        return Err(format!("{machine} is offline"));
+    }
+    if !sel.accepts_input() {
+        return Err("This session has ended".into());
+    }
+    let s = client.lock(m);
+    if m != 0 && s.config.key.is_none() {
+        return Err("Join the machine network to upload files".into());
+    }
+    if m != 0 && !s.supports(vilicus_protocol::FEATURE_FILE_UPLOADS) {
+        return Err(format!("Update Vilicus on {machine} to upload files"));
+    }
+    let project = sel.info.as_ref().and_then(|i| i.project.clone());
+    Ok(crate::uploads::Target {
+        session: id,
+        machine: machine.clone(),
+        member: s.config.id,
+        local: m == 0,
+        place: project.unwrap_or_else(|| sel.name()),
+        bracketed: (s.screens.get(&id)).is_some_and(|screen| screen.vt().bracketed_paste()),
+    })
+}
+
 impl App {
     pub fn new(
         cc: &eframe::CreationContext<'_>,
@@ -462,6 +495,7 @@ impl App {
             performance: Performance::new(cc.egui_ctx.clone(), computer_name()),
             settings: Default::default(),
             downloads: Default::default(),
+            uploads: Default::default(),
             path_copy: Default::default(),
             client: None,
             config_error: None,
@@ -559,6 +593,7 @@ impl App {
         }
         self.performance.client_reset();
         self.downloads.client_reset();
+        self.uploads.client_reset();
         self.path_copy.client_reset();
         self.feed.client_reset();
         self.restore = self.selection_to_save();
@@ -912,6 +947,48 @@ impl App {
             info: s.sessions.iter().find(|i| i.id == id).cloned(),
             offline: !matches!(s.conn, ConnState::Connected { .. }),
         })
+    }
+
+    /// The session that files can be dropped on now, or why there is none. `dialog`: one of
+    /// `draw`'s own is open.
+    fn drop_target(
+        &self,
+        ctx: &egui::Context,
+        sel: Option<&Selection>,
+        dialog: bool,
+    ) -> Result<crate::uploads::Target, String> {
+        let shown = self.selected.filter(|_| !self.sidebar.feed_selected);
+        let (Some((m, id)), Some(sel), Some(client)) = (shown, sel, &self.client) else {
+            return Err("Open a session to drop files on it".into());
+        };
+        if dialog
+            || self.onboarding.is_some()
+            || self.confirm_close.is_some()
+            || self.projects.is_open()
+            || self.performance.open
+            || terminal::covered(ctx)
+        {
+            return Err("Close the open dialog or menu to drop files".into());
+        }
+        upload_target(client, m, id, sel)
+    }
+
+    /// Files dragged over the window, or dropped on it.
+    fn file_drop(
+        &mut self,
+        ctx: &egui::Context,
+        pane: egui::Rect,
+        sel: Option<&Selection>,
+        dialog: bool,
+    ) {
+        if !crate::uploads::dragging(ctx) {
+            return;
+        }
+        let dropped = ctx.input(|i| !i.raw.dropped_files.is_empty());
+        let _timing = dropped.then(|| ui_action("terminal.drop_files"));
+        let target = self.drop_target(ctx, sel, dialog);
+        let client = self.client.as_ref();
+        self.uploads.drag(ctx, client, pane, target);
     }
 
     /// Views the selected session and stops viewing the previous one. A new session takes the
@@ -1280,6 +1357,7 @@ impl eframe::App for App {
                 timing.finish("dispatched");
             }
         }
+        self.uploads.poll(ctx, self.client.as_ref());
         self.restart_when_idle(ctx, now, focused);
         self.performance.record_logic(start.elapsed());
     }
@@ -1295,7 +1373,8 @@ impl eframe::App for App {
         self.performance.poll(self.client.as_ref());
         let mut pane = None;
         self.draw(ui, &mut frame, &mut pane);
-        self.downloads.show(ui.ctx(), self.client.as_ref());
+        let client = self.client.as_ref();
+        self.downloads.show(ui.ctx(), client, &mut self.uploads);
         self.path_copy.show(ui.ctx());
         if self.performance.open {
             let recipient = self.selected.and_then(|(m, id)| {
@@ -1429,7 +1508,7 @@ impl App {
             (self.sidebar.has_draft(), "a sidebar form"),
             (self.feed.has_draft(), "a reply"),
             (
-                self.downloads.is_open() || self.path_copy.is_busy(),
+                self.downloads.is_open() || self.uploads.is_busy() || self.path_copy.is_busy(),
                 "a file",
             ),
         ];
@@ -1778,8 +1857,8 @@ impl App {
             .first()
             .filter(|v| v.online && v.controllers_feature)
             .map(|v| v.paused);
-        let term = egui::CentralPanel::no_frame()
-            .show(ui, |ui| match (self.selected, &self.client, &selection) {
+        let central = egui::CentralPanel::no_frame().show(ui, |ui| {
+            match (self.selected, &self.client, &selection) {
                 // The feed: no terminal is drawn, so no key reaches a session.
                 _ if self.sidebar.feed_selected => {
                     let feeds: Vec<_> = machines
@@ -1840,8 +1919,15 @@ impl App {
                     });
                     None
                 }
-            })
-            .inner;
+            }
+        });
+        self.file_drop(
+            ui.ctx(),
+            central.response.rect,
+            selection.as_ref(),
+            settings_open || recovery.is_some(),
+        );
+        let term = central.inner;
         if let Some(pane) = term.as_ref().map(|t| t.pane).or(placeholder_pane) {
             self.pane = Some(pane);
         }
@@ -2180,6 +2266,53 @@ mod tests {
         assert_eq!(session_copy(Some(&mut s), false, true), None);
         assert_eq!(session_copy(Some(&mut s), true, true), None);
         assert_eq!(session_copy(None, true, true), None);
+    }
+
+    #[test]
+    fn a_session_that_cant_take_files_says_why() {
+        let machine = |key| vilicus_client::MachineConfig {
+            name: "Office".into(),
+            address: "127.0.0.1:0".into(),
+            key,
+            ..Default::default()
+        };
+        let key = vilicus_client::NetworkKey::from_hex(&"ab".repeat(32)).unwrap();
+        let machines = vec![machine(None), machine(None), machine(Some(key))];
+        let client = Client::new(machines, Arc::new(|| {}));
+        let id = Uuid::new_v4();
+        let sel = |status, offline| Selection {
+            performance_reports: false,
+            machine: "Office".into(),
+            info: Some(SessionInfo {
+                id,
+                status,
+                started_at: 0,
+                cols: 80,
+                rows: 24,
+                command: "shell".into(),
+                cwd: String::new(),
+                title: String::new(),
+                project: Some("Atlas".into()),
+                task: None,
+                claude: None,
+                codex: None,
+                busy: None,
+            }),
+            offline,
+        };
+        let running = sel(SessionStatus::Running, false);
+        let why = |m, sel: &Selection| upload_target(&client, m, id, sel).unwrap_err();
+        assert_eq!(
+            why(2, &sel(SessionStatus::Running, true)),
+            "Office is offline"
+        );
+        let ended = sel(SessionStatus::Exited { code: 0 }, false);
+        assert_eq!(why(0, &ended), "This session has ended");
+        assert_eq!(why(1, &running), "Join the machine network to upload files");
+        // A helper from before uploads doesn't announce them.
+        assert_eq!(why(2, &running), "Update Vilicus on Office to upload files");
+        let here = upload_target(&client, 0, id, &running).unwrap();
+        assert!(here.local && here.place == "Atlas");
     }
 
     /// An in-memory `eframe::Storage`.

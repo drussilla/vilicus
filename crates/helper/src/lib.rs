@@ -45,6 +45,7 @@ pub mod tray;
 #[cfg(unix)]
 mod unix;
 pub mod update;
+mod upload;
 pub mod watch;
 pub mod web_gateway;
 mod workspace;

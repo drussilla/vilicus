@@ -233,14 +233,22 @@ fn failure(mut failures: Vec<(usize, String)>, order: &[&str]) -> String {
 
 #[derive(Clone, Copy)]
 enum Profile {
-    Desktop { first_attempt: bool },
-    Download { was_relayed: bool },
+    Desktop {
+        first_attempt: bool,
+    },
+    /// One transfer or lookup of files (`file_connection`).
+    Files {
+        was_relayed: bool,
+    },
 }
 
 impl Profile {
     fn features(self) -> Vec<String> {
-        if matches!(self, Self::Download { .. }) {
-            return vec![vilicus_protocol::FEATURE_FILE_DOWNLOADS.into()];
+        if matches!(self, Self::Files { .. }) {
+            return vec![
+                vilicus_protocol::FEATURE_FILE_DOWNLOADS.into(),
+                vilicus_protocol::FEATURE_FILE_UPLOADS.into(),
+            ];
         }
         announced_features()
     }
@@ -268,7 +276,7 @@ async fn connect(
     }
     let start = Instant::now();
     let mut relay_at = relay.map(|_| {
-        if order.is_empty() || matches!(profile, Profile::Download { was_relayed: true }) {
+        if order.is_empty() || matches!(profile, Profile::Files { was_relayed: true }) {
             start
         } else {
             start + RELAY_AFTER
@@ -315,21 +323,18 @@ async fn connect(
 }
 
 /// A separate authenticated channel keeps disk and network backpressure off the terminal.
+/// `feature`: what the helper must offer on it.
 pub(crate) async fn file_connection(
     config: &MachineConfig,
     last: Option<&str>,
     was_relayed: bool,
+    feature: &str,
 ) -> Result<Conn, String> {
     let via = config.relay.as_ref().map(|r| r.address.as_str());
-    let login = connect(config, last, via, Profile::Download { was_relayed }).await?;
-    if !login
-        .about
-        .features
-        .iter()
-        .any(|f| f == vilicus_protocol::FEATURE_FILE_DOWNLOADS)
-    {
+    let login = connect(config, last, via, Profile::Files { was_relayed }).await?;
+    if !login.about.features.iter().any(|f| f == feature) {
         return Err(
-            "File downloads require an updated helper and a local or encrypted member connection"
+            "File transfers require an updated helper and a local or encrypted member connection"
                 .into(),
         );
     }
@@ -730,6 +735,7 @@ fn sets_cron(msg: &ClientMsg) -> bool {
 fn announced_features() -> Vec<String> {
     [
         vilicus_protocol::FEATURE_FILE_DOWNLOADS,
+        vilicus_protocol::FEATURE_FILE_UPLOADS,
         vilicus_protocol::FEATURE_WORKSPACE_RESTORE,
         FEATURE_PROJECTS,
         vilicus_protocol::FEATURE_FOLDER_BROWSER,

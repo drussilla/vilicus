@@ -131,3 +131,16 @@ folder Claude does not trust yet), and a second machine of your network for step
 14. **Restart under a running controller.** With a controller running, quit the background part
     from the tray and start Vilicus again. In the controller run `/mcp`, choose `vilicus` and
     **Reconnect**, then ask it to list its sessions: its tools work again.
+
+### Dropping files
+
+This needs a real window and a second computer of the network.
+
+1. Show a session of the other computer and drag two files from the file manager over the window:
+   the pane names that computer and the project. Drop them: the card shows progress, then both
+   paths, which are typed into the session without Enter and are on the clipboard. The files are
+   in `upload/<session name>/` of the project there, and `git status` doesn't list them.
+2. Drop a large file and switch to another session: its path is typed into the first one. Drop it
+   again and press **Cancel**: nothing of it stays there.
+3. Drop a file on a session of this computer: its own path is typed, and no file is copied.
+4. Drop an image on a Claude session of the other computer: Claude can read it.
