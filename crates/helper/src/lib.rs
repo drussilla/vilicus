@@ -39,6 +39,11 @@ pub mod session;
 pub mod shell;
 pub mod signal;
 pub mod skill;
+mod telemetry;
+
+#[doc(hidden)]
+pub use telemetry::test_tracing;
+
 mod terminal_file;
 #[cfg(windows)]
 pub mod tray;

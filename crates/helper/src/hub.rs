@@ -318,6 +318,7 @@ impl Hub {
     /// after the records are loaded. Panics only if the hosts' thread or runtime can't be
     /// made; a pipe that can't be served yet is logged and tried again.
     pub fn new(mut cfg: HubConfig) -> Arc<Hub> {
+        let _span = crate::telemetry::Operation::Hub.enter();
         let clock = (cfg.clock.clone()).unwrap_or_else(|| Arc::new(SystemClock));
         let allowances_file = (cfg.claude.as_ref()).map(|c| c.dir.join("allowances.json"));
         let claude = cfg.claude.take().map(Claude::load);
@@ -414,8 +415,8 @@ impl Hub {
         });
         // What the hooks spooled while no background part ran led to, before any newer one.
         let claude = hub.claude.as_ref();
-        for (id, effects) in claude.map(Claude::take_replayed).unwrap_or_default() {
-            hub.on_claude(id, &effects);
+        for (id, applied) in claude.map(Claude::take_replayed).unwrap_or_default() {
+            hub.on_applied(id, &applied);
         }
         hub.start_claude();
         // Vilicus's own "needs you" about sessions that moved on otherwise.
@@ -1179,6 +1180,7 @@ impl Hub {
         *self.workspace.lock().unwrap() = crate::workspace::Workspace::load(None);
         self.hosts.shutdown();
         self.disconnect_all();
+        crate::telemetry::shutdown();
     }
 
     /// How long since a client last typed into a session (since the hub started, if none has).
@@ -1860,6 +1862,17 @@ impl Hub {
         restore: Option<(Uuid, &crate::workspace::Entry)>,
     ) -> anyhow::Result<SessionInfo> {
         let id = crate::claude::mcp_session_id(credential);
+        crate::telemetry::Operation::Spawn(id, req.claude.as_ref().map(|_| req.provider))
+            .run(|| self.launch_session(id, credential, req, restore))
+    }
+
+    fn launch_session(
+        &self,
+        id: Uuid,
+        credential: Uuid,
+        req: SpawnRequest,
+        restore: Option<(Uuid, &crate::workspace::Entry)>,
+    ) -> anyhow::Result<SessionInfo> {
         let SpawnRequest {
             command,
             cwd,
@@ -2232,10 +2245,11 @@ impl Hub {
 
     /// Applies a hook event to its session's record (see [`Claude::apply`]); `None` when it
     /// can't be taken (no Claude sessions here, or they stopped).
-    fn apply_hook(&self, frame: &HookFrame) -> Option<Vec<(Uuid, Applied)>> {
-        let changes = self.claude.as_ref()?.apply(frame, now_ms())?;
+    pub(crate) fn apply_hook(&self, frame: &HookFrame) -> Option<Vec<(Uuid, Applied)>> {
+        let claude = self.claude.as_ref()?;
+        let changes = claude.apply(frame, now_ms())?;
         for (id, applied) in &changes {
-            self.on_claude(*id, &applied.effects);
+            self.on_applied(*id, applied);
         }
         Some(changes)
     }
@@ -2278,7 +2292,7 @@ impl Hub {
             }
         }
         for (id, applied) in changes {
-            self.on_claude(id, &applied.effects);
+            self.on_applied(id, &applied);
             if let Some((pid, created)) = applied.watch {
                 self.watch_claude(id, pid, created);
             }
@@ -2297,6 +2311,14 @@ impl Hub {
         }
     }
 
+    fn on_applied(&self, id: Uuid, applied: &Applied) {
+        let _parent = applied
+            .hook
+            .as_ref()
+            .map(|hook| hook.context.clone().attach());
+        self.on_effects(id, &applied.effects, applied.hook.as_ref());
+    }
+
     /// What follows a change of session `id`'s Claude record (never under the records' lock):
     /// windows hear of it, and Vilicus posts to the feed. A session stuck at start or waiting
     /// on a question gets Vilicus's "needs you" (in place of its earlier open one), closed once
@@ -2304,6 +2326,10 @@ impl Hub {
     /// gets a problem entry. A controller that took a message other than the user's while
     /// paused is interrupted.
     pub(crate) fn on_claude(&self, id: Uuid, effects: &[Effect]) {
+        self.on_effects(id, effects, None);
+    }
+
+    fn on_effects(&self, id: Uuid, effects: &[Effect], hook: Option<&crate::telemetry::HookTrace>) {
         if effects.contains(&Effect::Changed) {
             self.notify();
         }
@@ -2320,6 +2346,22 @@ impl Hub {
         }
         claude.log(id, effects);
         for effect in effects {
+            use crate::telemetry::Operation;
+            let operation = match effect {
+                Effect::Stuck => Some(Operation::Stuck(id)),
+                Effect::LeftStart => Some(Operation::LeftStart(id)),
+                Effect::Ended => Some(Operation::Ended(id)),
+                Effect::Delivered(message) => Some(Operation::Delivered(id, message.id)),
+                Effect::Failed(message, reason) => Some(Operation::Failed(id, message.id, *reason)),
+                _ => None,
+            };
+            if let Some(_span) = operation.and_then(Operation::enter) {
+                if let Some(hook) = hook {
+                    hook.annotate_effect(effect);
+                } else if let Some((agent, conversation)) = claude.telemetry_agent(id) {
+                    crate::telemetry::annotate_agent(agent, conversation);
+                }
+            }
             match effect {
                 Effect::Failed(message, reason) => self.on_failed(id, message.clone(), *reason),
                 Effect::LeftStart | Effect::LeftWaiting | Effect::Ended => {
@@ -2483,7 +2525,7 @@ fn inherited_state(
             format!("{what}: {stderr}")
         }
     };
-    direnv.revert(base).map_err(|e| match e {
+    let mut undo = direnv.revert(base).map_err(|e| match e {
         DirenvError::NotInstalled => format!("direnv isn't installed on {machine}"),
         // `revert` reads no output as nothing to undo, and accepts any changes.
         DirenvError::NoEnvrc => "direnv printed nothing".into(),
@@ -2496,7 +2538,11 @@ fn inherited_state(
             ),
             stderr,
         ),
-    })
+    })?;
+    // The undo map can restore a header removed from base_env. Only filter the
+    // inherited changes, before a destination project adds its own settings.
+    undo.retain(|(name, _)| !crate::child_env::is_private(name));
+    Ok(undo)
 }
 
 /// Publisher thread: rebuilds the session list after changes and publishes it if it differs,
@@ -3217,6 +3263,52 @@ mod tests {
         hub.remove_project("acme").unwrap();
         assert!(rx.has_changed().unwrap());
         assert!(rx.borrow_and_update().is_empty());
+    }
+
+    #[test]
+    fn inherited_undo_cannot_restore_helper_headers() {
+        const TEST: &str = "hub::tests::inherited_undo_cannot_restore_helper_headers";
+        if std::env::var_os("VILICUS_TEST_UNDO").is_none() {
+            assert!(
+                crate::telemetry::otel::test_command(TEST)
+                    .env("VILICUS_TEST_UNDO", "1")
+                    .env("VILICUS_OTEL", "1")
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let reply = r#"{"DIRENV_DIFF":null,"OTEL_EXPORTER_OTLP_HEADERS":"outside","otel_exporter_otlp_traces_headers":"","OTEL_SERVICE_NAME":"agent"}"#;
+        #[cfg(windows)]
+        let program = fake_direnv(dir.path(), &format!("echo {reply}\r\n"));
+        #[cfg(unix)]
+        let program = {
+            use std::os::unix::fs::PermissionsExt;
+            let file = dir.path().join("direnv");
+            fs::write(&file, format!("#!/bin/sh\necho '{reply}'\n")).unwrap();
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o700)).unwrap();
+            file
+        };
+        let mut env = base_env();
+        env.retain(|(k, _)| !k.eq_ignore_ascii_case("DIRENV_DIFF"));
+        env.push(("DIRENV_DIFF".into(), "loaded".into()));
+        let undo = inherited_state(
+            &Direnv {
+                program,
+                ..Default::default()
+            },
+            "test",
+            &env,
+        )
+        .unwrap();
+        apply(&mut env, &undo);
+        assert!(!env.iter().any(|(k, _)| crate::child_env::is_private(k)));
+        assert!(env.contains(&("OTEL_SERVICE_NAME".into(), "agent".into())));
+        let key = "OTEL_EXPORTER_OTLP_HEADERS";
+        apply(&mut env, &vec![(key.into(), Some("project".into()))]);
+        assert!(env.contains(&(key.into(), "project".into())));
     }
 
     #[cfg(windows)]

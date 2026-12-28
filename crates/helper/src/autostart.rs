@@ -337,8 +337,19 @@ pub(crate) fn hidden(cmd: &mut Command) -> &mut Command {
 fn detached_command<S: AsRef<OsStr>>(exe: &Path, args: &[S]) -> Command {
     let mut cmd = Command::new(exe);
     cmd.args(args);
-    for name in crate::child_env::private_vars() {
+    // Background launches and update hand-over need the helper's own exporter.
+    let host = args.first().is_some_and(|arg| {
+        let arg = arg.as_ref();
+        arg == SPAWN_HOST || arg == SESSION_HOST
+    });
+    for name in crate::child_env::private_vars_for(host) {
         cmd.env_remove(name);
+    }
+    // Windows hosts rebuild the session environment from the registry too. Keep
+    // the switch through both internal hops so the final filter runs again.
+    #[cfg(windows)]
+    if host && crate::telemetry::enabled() {
+        cmd.env("VILICUS_OTEL", "1");
     }
     // Tells the helper not to join this terminal's console (see `attach_console`).
     cmd.env("VILICUS_DETACHED", "1");

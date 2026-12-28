@@ -40,15 +40,37 @@ const PREFIXES: [&str; 2] = ["CLAUDE_CODE_CHILD_", "CLAUDE_CODE_MESSAGING_"];
 
 /// Whether `name` is one of those variables. Windows variable names ignore case.
 pub fn is_private(name: &str) -> bool {
+    private_for(name, true)
+}
+
+fn private_for(name: &str, session: bool) -> bool {
     let name = name.to_ascii_uppercase();
-    NAMES.contains(&name.as_str()) || PREFIXES.iter().any(|p| name.starts_with(p))
+    NAMES.contains(&name.as_str())
+        || PREFIXES.iter().any(|p| name.starts_with(p))
+        || (session && tracing_setting(&name))
+}
+
+// Only claim the shared OTLP and trace exporter settings while Vilicus uses them.
+// Agent-specific metrics, logs and other OTEL_* configuration still pass through.
+fn tracing_setting(name: &str) -> bool {
+    name == "VILICUS_OTEL"
+        || name.strip_prefix("OTEL_EXPORTER_OTLP_").is_some_and(|key| {
+            matches!(
+                key.strip_prefix("TRACES_").unwrap_or(key),
+                "ENDPOINT" | "HEADERS" | "TIMEOUT" | "COMPRESSION" | "PROTOCOL"
+            ) && crate::telemetry::enabled()
+        })
 }
 
 /// The names of those variables in this process's environment.
 pub fn private_vars() -> Vec<OsString> {
+    private_vars_for(true)
+}
+
+pub(crate) fn private_vars_for(session: bool) -> Vec<OsString> {
     std::env::vars_os()
         .map(|(name, _)| name)
-        .filter(|name| name.to_str().is_some_and(is_private))
+        .filter(|name| name.to_str().is_some_and(|key| private_for(key, session)))
         .collect()
 }
 
@@ -72,6 +94,7 @@ mod tests {
             "CLAUDE_CODE_MESSAGING_TOKEN",
             "VILICUS_TOKEN",
             "VILICUS_DETACHED",
+            "vilicus_otel",
             "VILICUS_SESSION",
             "VILICUS_HOOKS",
             "VILICUS_MCP_KEY",
@@ -82,6 +105,19 @@ mod tests {
             "VILICUS_RESTART",
         ] {
             assert!(is_private(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn only_the_helper_owns_the_exporter_when_tracing_is_enabled() {
+        for name in [
+            "OTEL_EXPORTER_OTLP_ENDPOINT",
+            "otel_exporter_otlp_headers",
+            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+            "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
+        ] {
+            assert_eq!(is_private(name), crate::telemetry::enabled(), "{name}");
+            assert!(!private_for(name, false), "{name}");
         }
     }
 
@@ -102,6 +138,9 @@ mod tests {
             "CLAUDE_CODE_ENABLE_TELEMETRY",
             "CLAUDE_CODE_SESSION_TIMEOUT_SETTING",
             "VILICUS_OTHER",
+            "OTEL_SERVICE_NAME",
+            "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+            "OTEL_EXPORTER_OTLP_LOGS_HEADERS",
         ] {
             assert!(!is_private(name), "{name}");
         }

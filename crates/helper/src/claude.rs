@@ -1602,7 +1602,9 @@ pub(crate) struct ControllerRecord {
 }
 
 /// What applying a hook event asks of the caller.
+#[derive(Default)]
 pub(crate) struct Applied {
+    pub hook: Option<crate::telemetry::HookTrace>,
     pub effects: Vec<Effect>,
     /// A `claude` process (pid, creation time) to watch: the session's, newly known.
     pub watch: Option<(u32, u64)>,
@@ -1628,7 +1630,7 @@ pub(crate) struct Claude {
     state: Mutex<State>,
     worker: Mutex<Option<Worker>>,
     /// See `take_replayed`.
-    replayed: Mutex<Vec<(Uuid, Vec<Effect>)>>,
+    replayed: Mutex<Vec<(Uuid, Applied)>>,
 }
 
 struct State {
@@ -1702,7 +1704,7 @@ impl Claude {
         for frame in spooled {
             // Their processes are watched with every other record's (`processes`).
             if let Some(applied) = state.apply(&cfg, &frame, now, true) {
-                replayed.push((frame.session, applied.effects));
+                replayed.push((frame.session, applied));
             }
         }
         Claude {
@@ -1715,10 +1717,11 @@ impl Claude {
 
     /// The effects of the spooled events `load` applied, by session, in order; once. A wait
     /// that a later event ended or replaced is left out: nobody needs to hear of it any more.
-    pub fn take_replayed(&self) -> Vec<(Uuid, Vec<Effect>)> {
+    pub fn take_replayed(&self) -> Vec<(Uuid, Applied)> {
         let mut replayed = std::mem::take(&mut *lock(&self.replayed));
         let mut settled = HashSet::new();
-        for (id, effects) in replayed.iter_mut().rev() {
+        for (id, applied) in replayed.iter_mut().rev() {
+            let effects = &mut applied.effects;
             if settled.contains(id) {
                 effects.retain(|e| !matches!(e, Effect::Waiting(_)));
             } else if (effects.iter())
@@ -1841,6 +1844,15 @@ impl Claude {
         let effects = record.end(now);
         persist(&self.cfg.records_dir(record.provider), record);
         Some(effects)
+    }
+
+    pub(crate) fn telemetry_agent(&self, id: Uuid) -> Option<(AgentProvider, Option<Uuid>)> {
+        let state = lock(&self.state);
+        let record = state.records.get(&id)?;
+        Some((
+            record.provider,
+            Uuid::parse_str(&record.claude_session).ok(),
+        ))
     }
 
     pub fn conversation(&self, id: Uuid) -> Option<Uuid> {
@@ -2013,6 +2025,7 @@ impl Claude {
         Some(Applied {
             watch,
             effects: vec![Effect::LeftStart, Effect::Changed],
+            hook: None,
         })
     }
 
@@ -2067,7 +2080,7 @@ impl Claude {
         );
         Some(Applied {
             effects,
-            watch: None,
+            ..Default::default()
         })
     }
 
@@ -2186,7 +2199,7 @@ impl Claude {
                 id,
                 Applied {
                     effects,
-                    watch: None,
+                    ..Default::default()
                 },
             ));
         }
@@ -2207,7 +2220,7 @@ impl Claude {
                     record.id,
                     Applied {
                         effects,
-                        watch: None,
+                        ..Default::default()
                     },
                 ));
             }
@@ -2909,10 +2922,7 @@ impl State {
         if self.stopped {
             return None;
         }
-        let nothing = Applied {
-            effects: Vec::new(),
-            watch: None,
-        };
+        let nothing = Applied::default();
         let Some(record) = self.records.get_mut(&frame.session) else {
             log::line(format!(
                 "dropped a hook for unknown managed session {}",
@@ -2920,6 +2930,9 @@ impl State {
             ));
             return Some(nothing);
         };
+        // A Stop can drain older frames from other sessions. Each frame owns its
+        // diagnostics and effects, including those handled after this lock is released.
+        let span = crate::telemetry::Operation::Hook(frame.session, frame.frame).enter();
         let dir = cfg.diagnostics_dir();
         let trace = |stage, state| {
             crate::diagnostics::record(&dir, frame.session, stage, Some(frame), Some(state))
@@ -2977,7 +2990,17 @@ impl State {
         } else {
             HookEvent::parse(&frame.event)
         };
+        let previous = span
+            .as_ref()
+            .and_then(|_| Uuid::parse_str(&record.claude_session).ok());
         let effects = record.apply(frame.frame, &event, now);
+        let hook = span.as_ref().map(|_| {
+            crate::telemetry::HookTrace::capture(
+                record.provider,
+                previous,
+                Uuid::parse_str(&record.claude_session).ok(),
+            )
+        });
         for effect in &effects {
             let (message, stage) = match effect {
                 Effect::Delivered(m) if !is_codex || m.from == MessageFrom::Vilicus => {
@@ -3012,7 +3035,11 @@ impl State {
         });
         record.prune(now, cfg.keep);
         persist(&cfg.records_dir(record.provider), record);
-        Some(Applied { effects, watch })
+        Some(Applied {
+            effects,
+            watch,
+            hook,
+        })
     }
 }
 
@@ -3736,6 +3763,143 @@ mod tests {
         };
         assert_eq!(*back, expected);
         assert!(load_all(&dir.path().join("missing")).is_empty());
+    }
+
+    #[test]
+    fn replay_and_thread_replacement_trace_the_originating_event() {
+        use opentelemetry_sdk::trace::InMemorySpanExporter;
+        use serde_json::json;
+        const TEST: &str =
+            "claude::tests::replay_and_thread_replacement_trace_the_originating_event";
+        if std::env::var_os("VILICUS_TEST_HOOK_TRACE").is_none() {
+            assert!(
+                crate::telemetry::otel::test_command(TEST)
+                    .env("VILICUS_TEST_HOOK_TRACE", "1")
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            return;
+        }
+        let exporter = InMemorySpanExporter::default();
+        let _provider = crate::telemetry::test_tracing(exporter.clone(), None);
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = ClaudeConfig::new(
+            dir.path().into(),
+            crate::channel::scratch_pipe_name("hooks"),
+            "vilicus".into(),
+        );
+        let hub = crate::Hub::new(crate::HubConfig {
+            claude: Some(cfg.clone()),
+            ..Default::default()
+        });
+        let runtime = hub.claude().unwrap();
+        // Keep the periodic tick from draining the spool before A's Stop.
+        drop(lock(&runtime.worker).take());
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        for id in [a, b] {
+            let mut r = Record::new(id, ClaudeRole::Worker, None, None, now_ms());
+            if id == a {
+                r.background_busy = true;
+                r.state = ClaudeState::Idle;
+            }
+            lock(&runtime.state).records.insert(id, r);
+        }
+        let start = HookFrame {
+            version: hook::HOOK_VERSION,
+            frame: frame(1),
+            session: b,
+            pid: 0,
+            created: 0,
+            event: json!({"hook_event_name":"SessionStart","session_id":Uuid::new_v4(),"source":"startup"}),
+        };
+        hook::spool(&cfg.spool_dir(), &start).unwrap();
+        hub.test_hook_event(
+            a,
+            json!({"hook_event_name":"Stop","last_assistant_message":"done","background_tasks":[]}),
+        );
+        let spans = exporter.get_finished_spans().unwrap();
+        let attr = |s: &opentelemetry_sdk::trace::SpanData, k: &str| {
+            s.attributes
+                .iter()
+                .find(|kv| kv.key.as_str() == k)
+                .map(|kv| kv.value.to_string())
+        };
+        let child = spans
+            .iter()
+            .find(|s| {
+                s.name == "vilicus.session.left_start"
+                    && attr(s, "vilicus.session.id") == Some(b.to_string())
+            })
+            .unwrap();
+        let parent = spans
+            .iter()
+            .find(|s| {
+                s.span_context.span_id() == child.parent_span_id
+                    && s.span_context.trace_id() == child.span_context.trace_id()
+            })
+            .unwrap();
+        assert_eq!(parent.name, "vilicus.hook.apply");
+        assert_eq!(attr(parent, "vilicus.session.id"), Some(b.to_string()));
+        assert_eq!(
+            attr(parent, "vilicus.frame.id"),
+            Some(start.frame.to_string())
+        );
+
+        for end_first in [false, true] {
+            let (id, old, new) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+            let mut r = Record::new(id, ClaudeRole::Worker, None, None, now_ms());
+            r.provider = AgentProvider::Codex;
+            r.codex = Some(Default::default());
+            r.claude_session = old.to_string();
+            r.state = ClaudeState::Idle;
+            r.delivering = Some(Delivering {
+                message: queued(1, "Acme"),
+                typed_at: now_ms(),
+                enter_sent: true,
+                entered_at: None,
+                held_since: None,
+                held_for: 0,
+            });
+            lock(&runtime.state).records.insert(id, r);
+            let send = |name, conversation: Uuid| {
+                let pid = std::process::id();
+                let event = json!({
+                    "vilicus_codex_hook": true,
+                    "hook_event_name": name,
+                    "source": "clear",
+                    "session_id": conversation,
+                    "vilicus_hook_created": 30
+                });
+                hub.apply_hook(&HookFrame {
+                    frame: Uuid::new_v4(),
+                    session: id,
+                    pid,
+                    created: hook::process_created(pid).unwrap(),
+                    event,
+                    ..start.clone()
+                })
+                .unwrap();
+            };
+            if end_first {
+                send("SessionEnd", old);
+            }
+            send("SessionStart", new);
+            assert_eq!(runtime.conversation(id), Some(new));
+            let spans = exporter.get_finished_spans().unwrap();
+            let failed = spans
+                .iter()
+                .find(|s| {
+                    s.name == "vilicus.message.failed"
+                        && attr(s, "vilicus.session.id") == Some(id.to_string())
+                })
+                .unwrap();
+            assert_eq!(attr(failed, "error.type").as_deref(), Some("ThreadEnded"));
+            assert_eq!(
+                attr(failed, "gen_ai.conversation.id"),
+                Some(old.to_string())
+            );
+        }
     }
 
     #[test]

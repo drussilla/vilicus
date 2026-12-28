@@ -62,3 +62,20 @@ runs Vilicus's hooks, so the states in the sidebar, the feed and the phone are t
 
 `assets/social-preview.png` (1280×640) is the card shown for links to the repository. After
 changing it, upload it under **Settings → General → Social preview** on GitHub.
+
+## OpenTelemetry traces
+
+With Docker running and Node.js installed, run these commands from the repository root.
+
+```sh
+cd scripts/tests
+npm ci
+npm run screenshots
+```
+
+The test exports spans to a temporary Jaeger instance. Playwright opens the
+verified traces in Chromium and saves screenshots to `target/otel-screenshots/`.
+The `fake_claude` scenario shows delivery, failed submission and startup timeout.
+Where the test runs the diagnostic scenario, it captures a single diagnostic span.
+
+To refresh the README, copy `vilicus.message.delivered.png` to `assets/screenshots/otel-trace.png`.
