@@ -227,10 +227,14 @@ pub fn file_at(vt: &vt100::Screen, at: Pos) -> Option<Link> {
     let mut i = 0;
     while i < items.len() {
         let c = items[i].ch;
-        let quoted = matches!(c, '\'' | '"' | '\x60');
+        let in_word = |i: usize| items.get(i).is_some_and(|v| v.ch.is_alphanumeric());
+        // A ' right after a letter is an apostrophe ("agent's"), not an opening quote.
+        let quoted = matches!(c, '"' | '\x60') || (c == '\'' && (i == 0 || !in_word(i - 1)));
         let (start, mut end) = if quoted {
             let start = i + 1;
-            let Some(len) = items[start..].iter().position(|v| v.ch == c) else {
+            // Nor does a ' before a letter close one.
+            let closes = |k: usize| items[k].ch == c && (c != '\'' || !in_word(k + 1));
+            let Some(len) = (start..items.len()).position(closes) else {
                 i += 1;
                 continue;
             };
@@ -302,6 +306,48 @@ mod tests {
         assert_eq!((file.url.as_str(), file.end), ("src/main.rs", pos(2, 10)));
         assert!(file_at(s.vt(), pos(2, 13)).is_none());
         assert!(file_at(s.vt(), pos(4, 1)).is_none());
+    }
+
+    #[test]
+    fn apostrophes_around_a_file_path_are_not_quotes() {
+        let mut s = Screen::new(60, 2, 0);
+        s.process(b"it's in src/main.rs, the users' copy isn't");
+        let file = file_at(s.vt(), pos(0, 10)).unwrap();
+        assert_eq!(
+            (file.url.as_str(), file.start, file.end),
+            ("src/main.rs", pos(0, 8), pos(0, 18))
+        );
+        assert_eq!(file_at(s.vt(), pos(0, 6)), None);
+    }
+
+    #[test]
+    fn a_file_path_between_rows_painted_to_the_full_width_is_found_alone() {
+        // Rows painted to the last column without a newline count as wrapped.
+        let mut s = Screen::new(40, 6, 0);
+        for row in [
+            "It appears in the agent's prompt.",
+            "",
+            r"  C:\Users\me\file-drop.png",
+            "",
+            "The app types the file's full path.",
+        ] {
+            s.process(format!("{row:<40}").as_bytes());
+        }
+        assert!((0..4).all(|row| s.vt().row_wrapped(row)));
+        let file = file_at(s.vt(), pos(2, 10)).unwrap();
+        assert_eq!(
+            (file.url.as_str(), file.start, file.end),
+            (r"C:\Users\me\file-drop.png", pos(2, 2), pos(2, 26))
+        );
+        assert_eq!(file_at(s.vt(), pos(0, 30)), None);
+    }
+
+    #[test]
+    fn single_quoted_file_paths_keep_spaces_and_apostrophes() {
+        let mut s = Screen::new(60, 2, 0);
+        s.process(br"don't open 'C:\Bob's Files\a b.pdf', it's old");
+        let file = file_at(s.vt(), pos(0, 20)).unwrap();
+        assert_eq!(file.url, r"C:\Bob's Files\a b.pdf");
     }
 
     #[test]
