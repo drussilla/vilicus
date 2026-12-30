@@ -31,8 +31,8 @@ jobs:
       - name: Check formatting
         run: cargo +stable fmt --all --check
 
-      - name: Test browser gateway discovery
-        run: node --test crates/web/tests/gateways.mjs
+      - name: Test the browser page's gateway discovery and file transfers
+        run: node --test crates/web/tests/gateways.mjs crates/web/tests/files.mjs
 
       # The same on every platform, so they run once here.
       - name: Test issue pickup, PR merge decisions and signing key handling

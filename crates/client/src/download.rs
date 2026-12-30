@@ -10,13 +10,14 @@ use tokio::{
     task::JoinHandle,
 };
 use vilicus_protocol::{
-    FEATURE_FILE_DOWNLOADS, FILE_CHUNK_SIZE, FileReply, FileRequest, Uuid,
+    FEATURE_FILE_DOWNLOADS, FileReply, FileRequest, Uuid,
     files::{component, place_free, plain_folder},
 };
 
 use crate::{
-    Client, MachineConfig, Wake,
-    connection::{Conn, file_connection},
+    Client, Wake,
+    connection::Conn,
+    transfer::{Route, chunk},
 };
 
 #[derive(Clone, PartialEq, Debug)]
@@ -73,11 +74,7 @@ impl Client {
         target: FileTarget,
         downloads_root: Option<PathBuf>,
     ) -> Download {
-        let state = self.lock(machine);
-        let config = state.config.clone();
-        let last = state.last_address.clone();
-        let was_relayed = state.via.is_some();
-        drop(state);
+        let route = self.file_route(machine);
         let wake = self.wake.clone();
         let (sender, progress) = watch::channel(Progress::Requesting);
         let report = Reporter {
@@ -86,16 +83,7 @@ impl Client {
         };
         let (directories, mut rx) = mpsc::channel(1);
         let worker = self.runtime.as_ref().unwrap().spawn(async move {
-            let result = receive(
-                config,
-                last,
-                was_relayed,
-                &target,
-                downloads_root,
-                &report,
-                &mut rx,
-            )
-            .await;
+            let result = receive(route, &target, downloads_root, &report, &mut rx).await;
             report.set(match result {
                 Ok(path) => Progress::Finished(path),
                 Err(message) => Progress::Failed(message),
@@ -146,26 +134,17 @@ impl Client {
         launch: String,
         local: bool,
     ) -> PathLookup {
-        let state = self.lock(machine);
-        let config = state.config.clone();
-        let last = state.last_address.clone();
-        let was_relayed = state.via.is_some();
-        drop(state);
+        let route = self.file_route(machine);
         let wake = self.wake.clone();
         let (sender, answer) = oneshot::channel();
         let worker = self.runtime.as_ref().unwrap().spawn(async move {
             let find = async {
-                if !local && (config.key.is_none() || config.id.is_none()) {
+                if !local && !route.is_member() {
                     return Err("Join the machine network to look up files on this machine".into());
                 }
-                let mut conn = file_connection(
-                    &config,
-                    last.as_deref(),
-                    was_relayed,
-                    FEATURE_FILE_DOWNLOADS,
-                )
-                .await?;
-                find(&mut conn, session, path, launch).await
+                let mut conn = route.connect(FEATURE_FILE_DOWNLOADS).await?;
+                let found = find(&mut conn, Uuid::new_v4(), session, path, launch).await?;
+                Ok(found.path)
             };
             let found = tokio::time::timeout(LOOKUP_TIMEOUT, find)
                 .await
@@ -177,12 +156,22 @@ impl Client {
     }
 }
 
-async fn find(
+/// A file that a session's output names, on the session's machine.
+pub(crate) struct Found {
+    /// Its full path there.
+    pub path: String,
+    pub name: String,
+    pub size: u64,
+}
+
+/// Looks `path` up and offers the file it finds for reading in `transfer`.
+pub(crate) async fn find(
     conn: &mut Conn,
+    transfer: Uuid,
     session: Uuid,
     path: String,
     launch: String,
-) -> Result<String, String> {
+) -> Result<Found, String> {
     let mut base = None;
     let mut missing = None;
     loop {
@@ -191,10 +180,20 @@ async fn find(
             path: path.clone(),
             base: base.clone(),
         };
-        match conn.file_request(Uuid::new_v4(), action).await? {
+        match conn.file_request(transfer, action).await? {
             FileReply::Location {
-                path, error: None, ..
-            } => return Ok(tidy(&path)),
+                path,
+                name,
+                size,
+                error: None,
+                ..
+            } => {
+                return Ok(Found {
+                    path: tidy(&path),
+                    name,
+                    size,
+                });
+            }
             FileReply::Location {
                 path,
                 base: used,
@@ -256,24 +255,16 @@ impl Reporter {
 }
 
 async fn receive(
-    config: MachineConfig,
-    last: Option<String>,
-    was_relayed: bool,
+    route: Route,
     target: &FileTarget,
     downloads_root: Option<PathBuf>,
     report: &Reporter,
     directories: &mut mpsc::Receiver<String>,
 ) -> Result<PathBuf, String> {
-    if !target.local && (config.key.is_none() || config.id.is_none()) {
+    if !target.local && !route.is_member() {
         return Err("Join the machine network to download over an encrypted connection".into());
     }
-    let mut conn = file_connection(
-        &config,
-        last.as_deref(),
-        was_relayed,
-        FEATURE_FILE_DOWNLOADS,
-    )
-    .await?;
+    let mut conn = route.connect(FEATURE_FILE_DOWNLOADS).await?;
     let transfer = Uuid::new_v4();
     let mut base_override = None;
     let (path, name, size) = loop {
@@ -339,32 +330,16 @@ async fn receive(
         written,
         total: size,
     });
-    loop {
-        let reply = conn
-            .file_request(transfer, FileRequest::Read { offset: written })
-            .await?;
-        match reply {
-            FileReply::Chunk { offset, data }
-                if offset == written
-                    && !data.is_empty()
-                    && data.len() <= FILE_CHUNK_SIZE
-                    && data.len() as u64 <= size - written =>
-            {
-                tokio::task::block_in_place(|| partial.write_all(&data))
-                    .map_err(|e| e.to_string())?;
-                written += data.len() as u64;
-                if last_report.elapsed() >= Duration::from_millis(75) || written == size {
-                    report.set(Progress::Receiving {
-                        name: name.clone(),
-                        written,
-                        total: size,
-                    });
-                    last_report = std::time::Instant::now();
-                }
-            }
-            FileReply::Complete if written == size => break,
-            FileReply::Failed { reason } => return Err(reason),
-            _ => return Err("Incomplete or out-of-order file transfer".into()),
+    while let Some(data) = chunk(&mut conn, transfer, written, size).await? {
+        tokio::task::block_in_place(|| partial.write_all(&data)).map_err(|e| e.to_string())?;
+        written += data.len() as u64;
+        if last_report.elapsed() >= Duration::from_millis(75) || written == size {
+            report.set(Progress::Receiving {
+                name: name.clone(),
+                written,
+                total: size,
+            });
+            last_report = std::time::Instant::now();
         }
     }
     tokio::task::block_in_place(|| publish(partial, &folder, &name)).map_err(|e| e.to_string())

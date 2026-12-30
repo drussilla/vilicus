@@ -299,7 +299,8 @@ function stopTerminal() {
 
 function updateControls() {
   el("controls").disabled = el("keyControls").disabled = !(ready && running);
-  el("selectText").disabled = !ready;
+  el("selectText").disabled = el("downloadFile").disabled = !ready;
+  el("attach").disabled = !ready;
 }
 
 function setTools(open) {
@@ -347,8 +348,14 @@ function openCopy() {
   anchor = null;
   missedFrames = false;
   el("copyStatus").textContent = "Tap start, then end";
-  el("copySelection").disabled = !terminal.hasSelection();
+  showSelection();
   el("doneCopy").focus({ preventScroll: true });
+}
+
+function showSelection() {
+  const text = terminal.getSelection();
+  el("copySelection").disabled = !text;
+  el("downloadSelection").disabled = !fileTransfer.pathIn(text);
 }
 
 function closeCopy(resume = false) {
@@ -423,7 +430,7 @@ function touchSelect(index, word) {
   }
   terminal.select(start % cols, Math.floor(start / cols), end - start);
   el("copyStatus").textContent = anchor ? "Tap end to extend" : "Text selected";
-  el("copySelection").disabled = !terminal.getSelection();
+  showSelection();
 }
 
 viewport.addEventListener(
@@ -503,6 +510,213 @@ el("copySelection").onclick = logged("copy_selection", async () => {
   }
 });
 
+// Files to upload and paths to download, one at a time. They outlive the shown session: an
+// uploaded file's path goes into the draft of the session it was attached to.
+const files = {
+  queue: [], // { session, file } or { session, path }
+  running: null, // Its AbortController, while the first one is transferred.
+  progress: null,
+  error: "",
+  received: [], // Files that wait for a tap on Save.
+};
+const apple =
+  /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+function showFiles() {
+  const [job] = files.queue;
+  const [got] = files.received;
+  const running = Boolean(files.running);
+  el("transfer").hidden = !running && !files.error && !got;
+  el("transferProgress").hidden = !running;
+  el("saveFile").hidden = running || Boolean(files.error) || !got;
+  el("retryTransfer").hidden = running || !files.error || !job;
+  el("changePath").hidden = running || !files.error || !job?.path;
+  el("endTransfer").textContent = running ? "Cancel" : "Dismiss";
+  if (running) {
+    const { name, done, size } = files.progress;
+    const more = files.queue.length - 1;
+    const bar = el("transferProgress");
+    if (size) bar.value = done / size;
+    else bar.removeAttribute("value");
+    el("transferText").textContent =
+      (job.file ? "Uploading " : "Downloading ") +
+      name +
+      (size ? ` · ${Math.floor((done / size) * 100)}%` : "") +
+      (more ? ` · ${more} more` : "");
+  } else {
+    el("transferText").textContent =
+      files.error || (got ? got.name + " is ready" : "");
+  }
+}
+
+async function runFiles() {
+  if (files.running) return;
+  files.error = "";
+  while (files.queue.length && !files.error) {
+    const job = files.queue[0];
+    const { signal } = (files.running = new AbortController());
+    const connect = () => gatewayClient.connectFiles(job.session);
+    const progress = (name, done, size) => {
+      files.progress = { name, done, size };
+      showFiles();
+    };
+    progress(job.file?.name ?? job.path, 0, 0);
+    try {
+      if (job.file)
+        addToDraft(
+          job.session,
+          await fileTransfer.upload(connect, job.file, signal, progress),
+        );
+      else
+        receivedFile(
+          await fileTransfer.download(connect, job.path, signal, progress),
+        );
+      files.queue.shift();
+    } catch (e) {
+      if (signal.aborted) files.queue = [];
+      else files.error = e.message;
+    } finally {
+      files.running = null;
+    }
+  }
+  showFiles();
+}
+
+function transferFiles(jobs) {
+  // A path that wasn't found shouldn't hold up what comes after it. Files are tried again.
+  if (files.error && files.queue[0]?.path) files.queue.shift();
+  files.queue.push(...jobs);
+  void runFiles();
+}
+
+function attachFiles(list) {
+  const session = activeId;
+  if (session && list.length)
+    transferFiles(list.map((file) => ({ session, file })));
+}
+
+function addToDraft(id, path) {
+  const shown = id === activeId;
+  const draft = shown
+    ? el("draft").value
+    : drafts.get(id) || recalled("draft." + id) || "";
+  const text =
+    draft + (/\S$/.test(draft) ? " " : "") + fileTransfer.quoted(path) + " ";
+  remember("draft." + id, text);
+  if (!shown) return drafts.set(id, text);
+  el("draft").value = text;
+  fitDraft();
+  el("draft").scrollTop = el("draft").scrollHeight;
+}
+
+function receivedFile({ name, parts }) {
+  const file = new File(parts, name, { type: fileTransfer.typeOf(name) });
+  // iOS saves a file only from its share sheet, which needs a tap.
+  if (apple && navigator.canShare?.({ files: [file] })) files.received.push(file);
+  else saveAs(file);
+}
+
+function saveAs(file) {
+  const link = node("a");
+  link.href = URL.createObjectURL(file);
+  link.download = file.name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+}
+
+el("attach").onclick = logged("attach_files", () => el("files").click());
+el("files").onchange = () => {
+  attachFiles([...el("files").files]);
+  el("files").value = "";
+};
+el("saveFile").onclick = logged("save_file", async () => {
+  const [file] = files.received;
+  try {
+    await navigator.share({ files: [file] });
+  } catch (e) {
+    if (e.name === "AbortError") return; // Closed without a choice.
+    saveAs(file);
+  }
+  files.received.shift();
+  showFiles();
+});
+el("retryTransfer").onclick = () => void runFiles();
+el("endTransfer").onclick = () => {
+  if (files.running) return files.running.abort();
+  if (files.error) {
+    files.error = "";
+    files.queue = [];
+  } else files.received.shift();
+  showFiles();
+};
+
+let pathSession;
+function openPath(session, path = "") {
+  pathSession = session;
+  setTools(false);
+  el("pathForm").hidden = false;
+  el("filePath").value = path;
+  el("filePath").focus();
+}
+el("downloadFile").onclick = () => openPath(activeId);
+el("changePath").onclick = () => {
+  const { session, path } = files.queue.shift();
+  files.error = "";
+  void runFiles();
+  openPath(session, path);
+};
+el("closePath").onclick = () => {
+  el("pathForm").hidden = true;
+};
+el("pathForm").onsubmit = logged("download_file", (e) => {
+  e.preventDefault();
+  const path = el("filePath").value.trim().replace(/^(["'])(.+)\1$/, "$2");
+  if (!path) return;
+  el("pathForm").hidden = true;
+  transferFiles([{ session: pathSession, path }]);
+});
+el("downloadSelection").addEventListener("pointerdown", (e) =>
+  e.preventDefault(),
+);
+el("downloadSelection").onclick = logged("download_file", () => {
+  const path = fileTransfer.pathIn(terminal?.getSelection() || "");
+  if (!path) return;
+  closeCopy(true);
+  transferFiles([{ session: activeId, path }]);
+});
+
+const holdsFiles = (e) => e.dataTransfer?.types.includes("Files");
+window.addEventListener("dragover", (e) => {
+  if (!holdsFiles(e)) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = activeId ? "copy" : "none";
+  el("viewer").classList.toggle("dropping", Boolean(activeId));
+});
+window.addEventListener("dragleave", (e) => {
+  if (!e.relatedTarget) el("viewer").classList.remove("dropping");
+});
+window.addEventListener("drop", (e) => {
+  if (!holdsFiles(e)) return;
+  // Elsewhere the browser would leave this page to open the file.
+  e.preventDefault();
+  el("viewer").classList.remove("dropping");
+  const folder = [...e.dataTransfer.items].some(
+    (item) => item.webkitGetAsEntry?.()?.isDirectory,
+  );
+  if (!folder) return attachFiles([...e.dataTransfer.files]);
+  if (files.running || files.queue.length) return;
+  files.error = "Folders can’t be uploaded. Drop files";
+  showFiles();
+});
+document.addEventListener("paste", (e) => {
+  const list = [...(e.clipboardData?.files || [])];
+  // Office programs add a picture of the text they copy.
+  if (!activeId || !list.length || e.clipboardData.getData("text/plain")) return;
+  e.preventDefault();
+  attachFiles(list);
+});
+
 function route() {
   if (!paired) return;
   const id = selected();
@@ -512,6 +726,7 @@ function route() {
     if (activeId) drafts.set(activeId, el("draft").value);
     closeCopy();
     setTools(false);
+    el("pathForm").hidden = true;
     stopTerminal();
     activeId = id;
     sentOnConnection = false;
@@ -594,7 +809,7 @@ async function openTerminal(id) {
       });
       terminal.open(el("terminal"));
       terminal.onSelectionChange(() => {
-        if (copying()) el("copySelection").disabled = !terminal.hasSelection();
+        if (copying()) showSelection();
       });
       ready = false;
       updateControls();

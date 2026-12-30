@@ -8,11 +8,11 @@ use std::{
 };
 
 use tokio::{sync::watch, task::JoinHandle};
-use vilicus_protocol::{FEATURE_FILE_UPLOADS, FileReply, FileRequest, UPLOAD_PIECE, Uuid};
+use vilicus_protocol::{UPLOAD_PIECE, Uuid};
 
 use crate::{
-    Client, MachineConfig, Wake,
-    connection::{Conn, file_connection},
+    Client, Wake,
+    transfer::{Route, Sending},
 };
 
 /// How an upload of some files goes.
@@ -58,11 +58,7 @@ impl Client {
     /// Uploads `files` for `session` on another computer, one after the other. The helper there
     /// chooses the folder.
     pub fn upload(&self, machine: usize, session: Uuid, files: Vec<PathBuf>) -> Upload {
-        let state = self.lock(machine);
-        let config = state.config.clone();
-        let last = state.last_address.clone();
-        let was_relayed = state.via.is_some();
-        drop(state);
+        let route = self.file_route(machine);
         let (progress, receiver) = watch::channel(Progress {
             stage: Stage::Connecting,
             stored: Vec::new(),
@@ -72,7 +68,7 @@ impl Client {
             wake: self.wake.clone(),
         };
         let worker = self.runtime.as_ref().unwrap().spawn(async move {
-            let sent = send_all(config, last, was_relayed, session, &files, &report).await;
+            let sent = send_all(route, session, &files, &report).await;
             report.stage(match sent {
                 Ok(()) => Stage::Finished,
                 Err(reason) => Stage::Failed(reason),
@@ -98,14 +94,12 @@ impl Reporter {
 }
 
 async fn send_all(
-    config: MachineConfig,
-    last: Option<String>,
-    was_relayed: bool,
+    route: Route,
     session: Uuid,
     files: &[PathBuf],
     report: &Reporter,
 ) -> Result<(), String> {
-    if config.key.is_none() || config.id.is_none() {
+    if !route.is_member() {
         return Err("Join the machine network to upload files".into());
     }
     // All of them before the first byte goes out: a folder among them sends nothing.
@@ -114,8 +108,7 @@ async fn send_all(
         sizes.collect::<Result<Vec<u64>, String>>()
     })?;
     let total = sizes.iter().sum();
-    let mut conn =
-        file_connection(&config, last.as_deref(), was_relayed, FEATURE_FILE_UPLOADS).await?;
+    let mut to = route.sending().await?;
     let mut before = 0;
     for (path, size) in files.iter().zip(sizes) {
         let name = name_of(path);
@@ -130,7 +123,7 @@ async fn send_all(
                 });
             }
         };
-        let stored = send(&mut conn, session, path, &name, size, sent).await?;
+        let stored = send(&mut to, session, path, &name, size, sent).await?;
         report.progress.send_modify(|p| p.stored.push(stored));
         before += size;
     }
@@ -160,7 +153,7 @@ fn name_of(path: &Path) -> String {
 
 /// Sends one file of `size` bytes: its full path on the other computer.
 async fn send(
-    conn: &mut Conn,
+    to: &mut Sending,
     session: Uuid,
     path: &Path,
     name: &str,
@@ -178,13 +171,7 @@ async fn send(
     if !meta.is_file() || meta.len() != size {
         return Err(changed());
     }
-    let transfer = Uuid::new_v4();
-    let create = FileRequest::Create {
-        session,
-        name: name.to_owned(),
-        size,
-    };
-    ready(conn.file_request(transfer, create).await?, 0)?;
+    to.create(session, name, size).await?;
     let mut offset = 0;
     sent(offset);
     while offset < size {
@@ -193,27 +180,12 @@ async fn send(
             std::io::ErrorKind::UnexpectedEof => changed(),
             _ => failed(e),
         })?;
-        let next = offset + data.len() as u64;
-        let write = FileRequest::Write { offset, data };
-        ready(conn.file_request(transfer, write).await?, next)?;
-        offset = next;
+        offset = to.write(data).await?;
         sent(offset);
     }
     let now = tokio::task::block_in_place(|| file.metadata()).map_err(failed)?;
     if now.len() != size || now.modified().ok() != meta.modified().ok() {
         return Err(changed());
     }
-    match conn.file_request(transfer, FileRequest::Finish).await? {
-        FileReply::Stored { path } => Ok(path),
-        FileReply::Failed { reason } => Err(reason),
-        _ => Err("Expected the uploaded file's path".into()),
-    }
-}
-
-fn ready(reply: FileReply, expected: u64) -> Result<(), String> {
-    match reply {
-        FileReply::Ready { offset } if offset == expected => Ok(()),
-        FileReply::Failed { reason } => Err(reason),
-        _ => Err("Out-of-order file transfer".into()),
-    }
+    to.finish().await
 }

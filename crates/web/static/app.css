@@ -256,7 +256,7 @@ aside {
 }
 #active {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto auto;
   min-width: 0;
   min-height: 0;
 }
@@ -396,6 +396,50 @@ fieldset {
 }
 #sessionFooter {
   position: relative;
+}
+#transfer,
+#pathForm {
+  display: grid;
+  gap: 0.45rem;
+  padding: 0.6rem max(0.75rem, env(safe-area-inset-right)) 0.6rem
+    max(0.75rem, env(safe-area-inset-left));
+  background: #211f29;
+  border-top: 1px solid var(--line);
+}
+#transfer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+#transfer .what {
+  flex: 1 1 11rem;
+  min-width: 0;
+}
+#transferText {
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+  max-height: 30dvh;
+  overflow: auto;
+}
+#transferProgress {
+  display: block;
+  margin-top: 0.35rem;
+  width: 100%;
+  height: 0.4rem;
+  accent-color: var(--accent);
+}
+#pathForm label {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+#viewer.dropping #viewport {
+  outline: 2px dashed var(--accent);
+  outline-offset: -6px;
 }
 #copyBar {
   position: absolute;

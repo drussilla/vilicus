@@ -1,3 +1,4 @@
+mod files;
 mod fleet;
 mod follow;
 mod origin;
@@ -428,6 +429,7 @@ fn routes(state: Shared) -> Router {
         include_bytes!("../static/index.html").as_slice(),
         include_bytes!("../static/app.js"),
         include_bytes!("../static/gateways.js"),
+        include_bytes!("../static/files.js"),
         include_bytes!("../static/app.css"),
         include_bytes!("../static/vendor/xterm.js"),
         include_bytes!("../static/vendor/xterm.css"),
@@ -449,6 +451,7 @@ fn routes(state: Shared) -> Router {
         .route("/api/fleet", get(fleet_view))
         .route("/api/ready", get(|| async { StatusCode::NO_CONTENT }))
         .route("/api/session/{id}", get(session))
+        .route("/api/session/{id}/files", get(session_files))
         .route_layer(middleware::from_fn_with_state(state.clone(), authenticated));
     Router::new()
         .merge(api)
@@ -463,6 +466,10 @@ fn routes(state: Shared) -> Router {
         .route(
             "/gateways.js",
             get(|| async { asset("text/javascript", include_str!("../static/gateways.js")) }),
+        )
+        .route(
+            "/files.js",
+            get(|| async { asset("text/javascript", include_str!("../static/files.js")) }),
         )
         .route(
             "/manifest.webmanifest",
@@ -692,6 +699,9 @@ async fn browser_action(body: String) -> StatusCode {
             | "close_selection"
             | "copy_selection"
             | "back"
+            | "attach_files"
+            | "download_file"
+            | "save_file"
     ) || report.duration_us > 86_400_000_000
     {
         return StatusCode::BAD_REQUEST;
@@ -822,15 +832,39 @@ async fn session(
     ws.protocols(["vilicus.v1"])
         .max_message_size(64 * 1024)
         .max_frame_size(64 * 1024)
-        .on_upgrade(move |socket| {
-            terminal::view(socket, machine, info, move || {
-                phone
-                    .as_ref()
-                    .is_none_or(|axum::Extension(Phone(origin, key))| {
-                        g.roaming.lock().unwrap().paired(origin, key)
-                    })
+        .on_upgrade(move |socket| terminal::view(socket, machine, info, still_paired(g, phone)))
+}
+
+/// Whether the phone that opened a connection may still use it. A cookie lasts as long as the
+/// gateway runs.
+fn still_paired(g: Shared, phone: Option<axum::Extension<Phone>>) -> impl Fn() -> bool {
+    move || {
+        phone
+            .as_ref()
+            .is_none_or(|axum::Extension(Phone(origin, key))| {
+                g.roaming.lock().unwrap().paired(origin, key)
             })
-        })
+    }
+}
+
+async fn session_files(
+    State(g): State<Shared>,
+    RoutePath(id): RoutePath<Uuid>,
+    axum::Extension(destination): axum::Extension<Destination>,
+    headers: HeaderMap,
+    phone: Option<axum::Extension<Phone>>,
+    ws: WebSocketUpgrade,
+) -> Response {
+    if phone.is_none() && !same_origin(&headers, &destination) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some((route, info)) = g.fleet.files(id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    ws.protocols(["vilicus.v1"])
+        .max_message_size(files::MAX_MESSAGE)
+        .max_frame_size(files::MAX_MESSAGE)
+        .on_upgrade(move |socket| files::transfer(socket, route, info, still_paired(g, phone)))
 }
 
 #[cfg(test)]

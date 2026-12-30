@@ -123,9 +123,27 @@ types the draft and presses Enter. **Tools** holds **Type only** and terminal ke
 as Esc and Ctrl+C. On a phone, press and hold a word in the terminal to select it.
 You can also open **Tools → Select text** to freeze the terminal in place. On a phone,
 tap the first and last characters to select a range, including across wrapped lines or
-scrollback. Tap **Copy selection**, then **Done** to resume live output. Leaving the page
+scrollback. Tap **Copy**, then **Done** to resume live output. Leaving the page
 detaches the viewer. Reopening it restores the current
 screen. Terminal assets (xterm.js 6.0.0) are bundled in the executable.
+
+## Send and fetch files
+
+- **Attach files** (the paperclip beside the message box) uploads photos and other files to the
+  session's computer. On a desktop browser you can also drop them on the page or paste them. They
+  go where the [desktop window](projects-and-terminals.md) puts dropped files:
+  `upload/<session name>/` in the project's folder, never replacing a file. Their full paths are
+  added to your message, so nothing is sent before you tap **Send**.
+- **Download a file** the terminal names: press and hold its path, then tap **Download**. For a
+  path that is hard to select, use **Tools → Download file…** and type it. Relative paths are
+  looked up in the session's last recorded folder, then in the one it started in. If there is no
+  such file, **Change path** lets you correct it. On an iPhone or iPad, tap **Save** when the file
+  is ready and choose where to keep it.
+- A bar above the message box shows progress with **Cancel**. After an interruption, such as a
+  locked phone, choose **Retry**: the file starts over, and no partial file is left behind.
+- Downloads are limited to 200 MB, because the browser holds the file in memory until it is saved.
+  Folders can't be uploaded. The gateway needs a Vilicus version with this feature, and the
+  session's computer 0.6.0 or newer.
 
 If Windows Firewall blocks the phone, use an administrator PowerShell on the gateway PC.
 Replace the example addresses below with the gateway IP and the phone's source address

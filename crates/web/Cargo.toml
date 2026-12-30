@@ -16,6 +16,7 @@ serde_json.workspace = true
 sha2.workspace = true
 ring = "0.17"
 base64 = "0.22"
+futures-util.workspace = true
 if-addrs = "0.15.0"
 tempfile = "3"
 tokio.workspace = true
@@ -28,4 +29,5 @@ vilicus-term = { path = "../term" }
 vilicus-helper = { path = "../helper" }
 
 [dev-dependencies]
+tokio-tungstenite.workspace = true
 tower = { version = "0.5", features = ["util"] }
