@@ -51,6 +51,11 @@ async fn sessions_survive_a_restart_of_the_background_part() {
         "the first hub's clients are disconnected"
     );
     assert_eq!(second.wait_for_hosts(Duration::from_secs(5)), (1, 1));
+    assert!(
+        second
+            .restore_on_startup(&temp.path().join("helper.toml"))
+            .is_none()
+    );
 
     let (mut ws, _) = connect_with_features(addr, TOKEN, &[FEATURE_WORKSPACE_RESTORE]).await;
     let listed = sessions_until(&mut ws, |s| s.iter().any(|s| s.id == started.id), TIMEOUT)

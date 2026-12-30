@@ -17,6 +17,7 @@ const RELEASES: &str = "https://github.com/drussilla/vilicus/releases/latest";
 pub(super) struct Settings {
     pub open: bool,
     startup: Option<Result<bool, String>>,
+    restore: Option<Result<bool, String>>,
     web: web_ui::Controls,
     check: Option<mpsc::Receiver<Result<BuildId, String>>>,
     latest: Option<Result<BuildId, String>>,
@@ -65,6 +66,7 @@ impl Settings {
         if r.clicked() {
             self.open = true;
             self.startup = None;
+            self.restore = None;
             self.automatic = None;
             self.web = Default::default();
         }
@@ -154,6 +156,8 @@ impl Settings {
             }
         }
         ui.separator();
+        self.restore_switch(ui);
+        ui.separator();
         if toggle(
             ui,
             "Hide project names",
@@ -161,6 +165,27 @@ impl Settings {
             *hidden,
         ) {
             *hidden = !*hidden;
+        }
+    }
+
+    fn restore_switch(&mut self, ui: &mut Ui) {
+        let file = self.file.clone().unwrap_or_else(config::config_file);
+        let restore = self.restore.get_or_insert_with(|| {
+            config::auto_restore(&file).map_err(|e| format!("Automatic restore is off: {e}"))
+        });
+        let on = matches!(restore, Ok(true));
+        if toggle(
+            ui,
+            "Restore sessions at startup",
+            "Reopen shells and resume chats with normal permissions. Turn off to ask first.",
+            on,
+        ) {
+            *restore = config::set_auto_restore(&file, !on)
+                .map(|()| !on)
+                .map_err(|e| format!("Couldn’t change session restore: {e}"));
+        }
+        if let Err(error) = restore {
+            ui.colored_label(crate::sidebar::ERROR, error.as_str());
         }
     }
 
@@ -386,6 +411,7 @@ mod tests {
             assert!(s.open);
             // Supply a local snapshot without querying the user's login entry.
             s.startup = Some(Ok(false));
+            s.restore = Some(Ok(true));
             s.automatic = Some(Ok(true));
             let mut hidden = false;
             let mut show = |events| {
@@ -398,6 +424,7 @@ mod tests {
             let controls = show(vec![]);
             for label in [
                 "Start at login",
+                "Restore sessions at startup",
                 "Hide project names",
                 "Running",
                 "https://127.0.0.1:7780",
@@ -417,6 +444,31 @@ mod tests {
                 modifiers: Default::default(),
             }]);
             assert!(!s.open);
+        }
+    }
+
+    #[test]
+    fn restore_defaults_on_and_remembers_the_local_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("helper.toml");
+        let ctx = egui::Context::default();
+        let mut s = Settings {
+            file: Some(file.clone()),
+            ..Default::default()
+        };
+        let draw = |s: &mut Settings, events| frame(500.0, &ctx, events, |ui| s.restore_switch(ui));
+        let pos = draw(&mut s, vec![])["Restore sessions at startup"];
+        assert_eq!(s.restore, Some(Ok(true)));
+        assert!(!file.exists());
+        config::set_auto_update(&file, false).unwrap();
+        let token = config::read_token(&file).unwrap();
+        for on in [false, true] {
+            draw(&mut s, click(pos));
+            s.restore = None;
+            draw(&mut s, vec![]);
+            assert_eq!(s.restore, Some(Ok(on)));
+            assert!(!config::auto_update(&file).unwrap());
+            assert_eq!(config::read_token(&file).unwrap(), token);
         }
     }
 

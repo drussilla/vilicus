@@ -36,6 +36,28 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
+    pub fn conversation(&self) -> Option<(AgentProvider, Uuid)> {
+        let agent = self.agent.as_ref().filter(|a| !a.ended)?;
+        Some((agent.provider, agent.resume?))
+    }
+
+    /// Saved provider arguments may be shell text or a positional prompt. Automatic
+    /// recovery builds a new interactive invocation using only the conversation id.
+    pub fn prepare_automatic(&mut self, shell: &str) -> Result<(), &'static str> {
+        self.shell = shell.to_owned();
+        if let Some(agent) = &mut self.agent {
+            if agent.resume.is_none_or(|id| id.is_nil()) {
+                return Err("No saved conversation ID. Manual restore starts a new chat.");
+            }
+            if cfg!(unix) {
+                self.shell = "/bin/sh".into();
+            }
+            agent.args.clear();
+            agent.skip_permissions = false;
+        }
+        Ok(())
+    }
+
     pub fn request(&self) -> SpawnRequest {
         SpawnRequest {
             project: self.project.clone(),
@@ -95,6 +117,7 @@ pub(crate) struct Workspace {
     entries: Entries,
     pending: BTreeSet<Uuid>,
     settled: bool,
+    startup_checked: bool,
     pub offer: watch::Sender<Option<RestoreOffer>>,
 }
 
@@ -121,6 +144,7 @@ impl Workspace {
             entries,
             pending,
             settled: false,
+            startup_checked: false,
             offer: watch::Sender::new(None),
         }
     }
@@ -162,41 +186,70 @@ impl Workspace {
             }));
     }
 
+    /// Claim before serving clients. A failed batch gets a new offer for a person
+    /// to decide on, never another automatic attempt in this helper.
+    pub fn startup(&mut self, enabled: bool) -> Vec<(Uuid, Entry)> {
+        if !self.settled || std::mem::replace(&mut self.startup_checked, true) || !enabled {
+            return Vec::new();
+        }
+        self.take_pending()
+    }
+
+    /// Include hosts still holding their marker even if they missed the startup wait.
+    pub fn other_conversations(&self, work: &[(Uuid, Entry)]) -> Vec<(AgentProvider, Uuid)> {
+        self.entries
+            .iter()
+            .filter(|(id, _)| !work.iter().any(|(old, _)| old == *id))
+            .filter_map(|(_, entry)| entry.conversation())
+            .collect()
+    }
+
     /// Take one offer under the hub lock. All clients see it disappear before any spawn.
     pub fn claim(&mut self, offer: Uuid, restore: bool) -> io::Result<Vec<(Uuid, Entry)>> {
         if self.offer.borrow().as_ref().is_none_or(|o| o.id != offer) {
             return Ok(Vec::new());
         }
-        let ids = self.pending.clone();
-        let mut work = Vec::new();
         if restore {
-            for id in ids {
-                let Some(mut entry) = self.entries.get(&id).cloned() else {
-                    continue;
-                };
-                if entry.agent.as_ref().is_some_and(|a| a.ended) {
-                    entry.agent = None;
-                }
-                if entry.agent.is_none()
-                    && let Some(dir) = &self.dir
-                    && let Ok(cwd) = fs::read_to_string(cwd_file(dir, id))
-                    && Path::new(&cwd).is_absolute()
-                {
-                    entry.cwd = cwd;
-                }
-                work.push((id, entry));
-            }
-        } else {
-            self.remove(&ids)?;
+            return Ok(self.take_pending());
         }
+        self.remove(&self.pending.clone())?;
         self.pending.clear();
         self.publish(None);
-        Ok(work)
+        Ok(Vec::new())
+    }
+
+    fn take_pending(&mut self) -> Vec<(Uuid, Entry)> {
+        let mut work = Vec::new();
+        for id in std::mem::take(&mut self.pending) {
+            let Some(mut entry) = self.entries.get(&id).cloned() else {
+                continue;
+            };
+            if entry.agent.as_ref().is_some_and(|a| a.ended) {
+                entry.agent = None;
+            }
+            if entry.agent.is_none()
+                && let Some(dir) = &self.dir
+                && let Ok(cwd) = fs::read_to_string(cwd_file(dir, id))
+                && Path::new(&cwd).is_absolute()
+            {
+                entry.cwd = cwd;
+            }
+            work.push((id, entry));
+        }
+        self.publish(None);
+        work
     }
 
     /// Commit the new host id before starting it. Even a crash between its hello and the
     /// spawn reply leaves just one entry, associated with the marker of the replacement.
     pub fn record(&mut self, old: Option<Uuid>, id: Uuid, entry: Entry) -> io::Result<()> {
+        if let Some(old) = old
+            && !self.entries.contains_key(&old)
+        {
+            return Err(io::Error::other(
+                "Session is no longer available for restore",
+            ));
+        }
         if !self.enabled() {
             return Ok(());
         }

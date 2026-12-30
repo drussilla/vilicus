@@ -4,7 +4,10 @@ mod common;
 
 use common::*;
 use std::{fs, path::Path, time::Duration};
-use vilicus_helper::{HubConfig, hosts::HostsConfig, hub::SpawnRequest, shell::default_shell};
+use vilicus_helper::{
+    HubConfig, config::set_auto_restore, hosts::HostsConfig, hub::SpawnRequest,
+    shell::default_shell,
+};
 use vilicus_protocol::{
     ClientMsg, FEATURE_WORKSPACE_RESTORE, ProjectInfo, RestoreOffer, ServerMsg,
 };
@@ -130,6 +133,24 @@ async fn resumes_the_exact_conversations_and_can_discard_only_the_failed_remaind
 
     let missing = dir.join("missing");
     fs::create_dir(&missing).unwrap();
+    // A one-shot assignment belongs to its supervisor even during the interval
+    // between completion and automatic close.
+    let assignment = first
+        .spawn(SpawnRequest {
+            cwd: Some(dir.display().to_string()),
+            cols: 80,
+            rows: 24,
+            claude: Some(ClaudeSpawn {
+                args: String::new(),
+                prompt: Some("one task".into()),
+                from: Some(vilicus_protocol::MessageFrom::Controller {
+                    project: "Work".into(),
+                }),
+                skip_permissions: false,
+            }),
+            ..Default::default()
+        })
+        .unwrap();
     first
         .spawn(SpawnRequest {
             cwd: Some(missing.display().to_string()),
@@ -149,8 +170,76 @@ async fn resumes_the_exact_conversations_and_can_discard_only_the_failed_remaind
     for (_, file, _) in &logs {
         fs::remove_file(file).unwrap();
     }
+    // The automatic path must resume both conversations without replaying the original
+    // options, permissions or prompt. A missing folder must not block other entries.
+    let auto = dir.join("automatic");
+    let files = auto.with_added_extension("workspace");
+    fs::create_dir(&files).unwrap();
+    let mut snapshot: serde_json::Value =
+        serde_json::from_slice(&fs::read(cold_files.join("workspace.json")).unwrap()).unwrap();
+    assert!(snapshot.get(assignment.id.to_string()).is_none());
+    // Two old terminal ids pointing at one conversation still give a single resume.
+    let duplicate = snapshot
+        .as_object()
+        .unwrap()
+        .values()
+        .find(|entry| entry["agent"]["resume"].is_string())
+        .unwrap()
+        .clone();
+    snapshot[vilicus_protocol::Uuid::new_v4().to_string()] = duplicate;
+    fs::write(
+        files.join("workspace.json"),
+        serde_json::to_vec(&snapshot).unwrap(),
+    )
+    .unwrap();
+    let settings_file = dir.join("helper.toml");
+    let automatic = TestHub::new(settings(&auto));
+    automatic.wait_for_hosts(Duration::ZERO);
+    automatic
+        .restore_on_startup(&settings_file)
+        .unwrap()
+        .await
+        .unwrap();
+    assert!(automatic.restore_on_startup(&settings_file).is_none());
+    let sessions = automatic.list();
+    assert_eq!(sessions.len(), 2);
+    for (name, file, resume) in &logs {
+        let (provider, verb) = if *name == "codex" {
+            (AgentProvider::Codex, "resume")
+        } else {
+            (AgentProvider::Claude, "--resume")
+        };
+        let session = sessions
+            .iter()
+            .find(|s| s.provider() == Some(provider))
+            .unwrap();
+        assert!(session.command.contains(verb) && session.command.contains(resume));
+        assert!(!session.command.contains("dangerously"));
+        assert!(!session.command.contains("--model"));
+        assert!(!session.command.contains("--fake-log"));
+        assert!(!file.exists());
+        assert_eq!(session.cwd, dir.display().to_string());
+        assert!(
+            automatic.turns(None, Some(session.id), None)[0]
+                .turns
+                .is_empty()
+        );
+    }
+    let (addr, server) = serve_on_any_port(&automatic).await;
+    let (mut client, _) = connect_with_features(addr, TOKEN, &[FEATURE_WORKSPACE_RESTORE]).await;
+    let failed = get_offer(&mut client).await;
+    assert_eq!(failed.sessions.len(), 1);
+    assert!(failed.error.unwrap().contains("missing"));
+    server.abort();
+    automatic.end_all();
+    automatic.shutdown();
+
+    // Turning the switch off keeps the existing explicit restore choice.
+    set_auto_restore(&settings_file, false).unwrap();
     let hub = TestHub::new(settings(&markers));
     hub.wait_for_hosts(Duration::ZERO);
+    assert!(hub.restore_on_startup(&settings_file).is_none());
+    assert!(hub.list().is_empty());
     let (addr, _server) = serve_on_any_port(&hub).await;
     let (mut ws, _) = connect_with_features(addr, TOKEN, &[FEATURE_WORKSPACE_RESTORE]).await;
     let offer = get_offer(&mut ws).await;
@@ -206,7 +295,7 @@ async fn resumes_the_exact_conversations_and_can_discard_only_the_failed_remaind
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn cold_start_asks_before_reopening_a_renamed_task_in_the_last_shell_directory() {
+async fn cold_start_reopens_a_renamed_shell_or_asks_first_when_disabled() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let first_dir = root.join("first");
@@ -265,13 +354,43 @@ async fn cold_start_asks_before_reopening_a_renamed_task_in_the_last_shell_direc
             fs::read_to_string(&saved_cwd)
         )
     });
+    let auto = root.join("automatic");
+    let files = auto.with_added_extension("workspace");
+    fs::create_dir(&files).unwrap();
     for name in ["workspace.json", &cwd_file] {
         fs::copy(saved.join(name), cold_files.join(name)).unwrap();
+        fs::copy(saved.join(name), files.join(name)).unwrap();
     }
     first.end_all();
 
+    let settings = root.join("helper.toml");
+    let automatic = TestHub::new(config(root, &auto));
+    assert!(
+        automatic.restore_on_startup(&settings).is_none(),
+        "must wait for hosts"
+    );
+    automatic.wait_for_hosts(Duration::ZERO);
+    let job = automatic.restore_on_startup(&settings).unwrap();
+    assert!(automatic.restore_on_startup(&settings).is_none());
+    job.await.unwrap();
+    let restored = automatic.list();
+    assert_eq!(restored.len(), 1);
+    assert_ne!(restored[0].id, shell.id);
+    assert_eq!(restored[0].project.as_deref(), Some("Work"));
+    assert_eq!(restored[0].name(), Some("Renamed"));
+    assert_eq!(fs::canonicalize(&restored[0].cwd).unwrap(), expected);
+    assert!(restored[0].command.is_empty());
+    assert!(automatic.close(restored[0].id));
+    automatic.shutdown();
+    let again = TestHub::new(config(root, &auto));
+    again.wait_for_hosts(Duration::ZERO);
+    assert!(again.restore_on_startup(&settings).is_none());
+    assert!(again.list().is_empty(), "a closed session stays closed");
+
     let cold = TestHub::new(config(root, &cold_dir));
     assert_eq!(cold.wait_for_hosts(Duration::ZERO), (0, 0));
+    set_auto_restore(&settings, false).unwrap();
+    assert!(cold.restore_on_startup(&settings).is_none());
     let (addr, _server) = serve_on_any_port(&cold).await;
     let (mut ws, features) = connect_with_features(addr, TOKEN, &[FEATURE_WORKSPACE_RESTORE]).await;
     assert!(features.iter().any(|f| f == FEATURE_WORKSPACE_RESTORE));
@@ -298,5 +417,90 @@ async fn cold_start_asks_before_reopening_a_renamed_task_in_the_last_shell_direc
     assert_eq!(
         fs::read_to_string(cold_files.join("workspace.json")).unwrap(),
         "{}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_late_host_keeps_its_session_even_after_the_marker_wait_times_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let markers = root.join("hosts");
+    let files = markers.with_added_extension("workspace");
+    fs::create_dir(&files).unwrap();
+    fs::create_dir(&markers).unwrap();
+    let id = vilicus_protocol::Uuid::new_v4().to_string();
+    let saved = serde_json::json!({
+        (id.clone()): {"shell": default_shell(), "cwd": root, "cols": 80, "rows": 24}
+    });
+    fs::write(
+        files.join("workspace.json"),
+        serde_json::to_vec(&saved).unwrap(),
+    )
+    .unwrap();
+    let mut options = fs::File::options();
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 1);
+    let marker = options
+        .create_new(true)
+        .write(true)
+        .open(markers.join(id))
+        .unwrap();
+    #[cfg(unix)]
+    marker.try_lock().unwrap();
+    let hub = TestHub::new(config(root, &markers));
+    assert_eq!(hub.wait_for_hosts(Duration::ZERO), (0, 1));
+    assert!(hub.restore_on_startup(&root.join("helper.toml")).is_none());
+    assert!(hub.list().is_empty());
+    drop(marker);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn invalid_settings_and_missing_conversation_or_provider_never_start_a_fresh_agent() {
+    use vilicus_helper::{channel, claude::ClaudeConfig};
+    use vilicus_protocol::Uuid;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let markers = root.join("hosts");
+    let files = markers.with_added_extension("workspace");
+    fs::create_dir(&files).unwrap();
+    let mut saved = serde_json::json!({});
+    for resume in [None, Some(Uuid::new_v4())] {
+        saved[Uuid::new_v4().to_string()] = serde_json::json!({
+            "shell": "untrusted", "cwd": root, "cols": 80, "rows": 24,
+            "agent": {"provider": "claude", "resume": resume, "args": "--print test", "skip_permissions": true}
+        });
+    }
+    let file = files.join("workspace.json");
+    fs::write(&file, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let settings = root.join("helper.toml");
+    fs::write(&settings, "auto_restore = 'no'").unwrap();
+    let invalid = TestHub::new(config(root, &markers));
+    invalid.wait_for_hosts(Duration::ZERO);
+    assert!(invalid.restore_on_startup(&settings).is_none());
+    invalid.shutdown();
+
+    fs::write(&settings, "auto_update = false").unwrap();
+    let mut cfg = config(root, &markers);
+    cfg.claude = Some(ClaudeConfig {
+        claude_exe: root.join("absent.exe").display().to_string(),
+        ..ClaudeConfig::new(
+            root.join("agents"),
+            channel::scratch_pipe_name("missing-cli"),
+            root.join("unused"),
+        )
+    });
+    let hub = TestHub::new(cfg);
+    hub.wait_for_hosts(Duration::ZERO);
+    hub.restore_on_startup(&settings).unwrap().await.unwrap();
+    assert!(hub.list().is_empty());
+    let (addr, _server) = serve_on_any_port(&hub).await;
+    let (mut client, _) = connect_with_features(addr, TOKEN, &[FEATURE_WORKSPACE_RESTORE]).await;
+    let offer = get_offer(&mut client).await;
+    assert_eq!(offer.sessions.len(), 2);
+    let error = offer.error.unwrap();
+    assert!(error.contains("No saved conversation ID") && error.contains("Cannot start Claude"));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&fs::read(file).unwrap()).unwrap(),
+        saved
     );
 }

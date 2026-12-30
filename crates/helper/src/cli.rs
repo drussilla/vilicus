@@ -567,6 +567,9 @@ fn background(args: RunArgs, console: bool, start_web: StartWeb) -> anyhow::Resu
         if let Err(e) = signal::raise(Signal::Up) {
             log::line(format!("couldn't raise the up signal: {e}"));
         }
+        // A cold restore may start many hosts and run direnv. The updater's deadline
+        // covers reattachment only. Each machine claims its own workspace before serving.
+        let _restore = hub.restore_on_startup(&helper_toml);
         // Remove leftovers before the first release check.
         if let Ok(exe) = &exe
             && let Some(dir) = exe.parent()
