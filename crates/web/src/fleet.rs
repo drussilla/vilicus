@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use vilicus_client::{
     Client, ConnState, MachineConfig, SessionInfo, Uuid,
     machines::{MachineList, is_loopback, local_machine},
+    transfer::Route,
 };
 
 #[derive(Deserialize)]
@@ -135,13 +136,27 @@ impl Fleet {
     }
 
     pub fn find(&self, id: Uuid) -> Option<(MachineConfig, SessionInfo)> {
+        let (client, i, session) = self.locate(id)?;
+        let config = client.lock(i).config.clone();
+        Some((config, session))
+    }
+
+    /// For transferring files with the computer of session `id`.
+    pub fn files(&self, id: Uuid) -> Option<(Route, SessionInfo)> {
+        let (client, i, session) = self.locate(id)?;
+        Some((client.file_route(i), session))
+    }
+
+    /// The connected machine that has session `id`.
+    fn locate(&self, id: Uuid) -> Option<(Arc<Client>, usize, SessionInfo)> {
         let client = self.client();
         for i in 0..client.machine_count() {
             let m = client.lock(i);
             if matches!(m.conn, ConnState::Connected { .. })
-                && let Some(s) = m.sessions.iter().find(|s| s.id == id)
+                && let Some(s) = m.sessions.iter().find(|s| s.id == id).cloned()
             {
-                return Some((m.config.clone(), s.clone()));
+                drop(m);
+                return Some((client, i, s));
             }
         }
         None

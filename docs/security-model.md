@@ -13,7 +13,7 @@ when a device is lost. Report problems privately, see [SECURITY.md](../SECURITY.
 | A member of your network (another of your machines, or its window) | The network key, in a Noise handshake | Noise (ChaCha20-Poly1305) | Everything, on every member |
 | A window relayed through a member (office/home) | The network key, end to end; the relaying machine can't read it | Noise, end to end | Everything |
 | A machine joining | A six-digit code that both sides compare, approved on a member and on the new machine | Noise | Nothing until approved; then it gets the network key and is a member |
-| A paired phone or browser | A device signing key enrolled with the pairing card's code | HTTPS (the gateway's certificate; compare its fingerprint with the card) | See every session of the network, type text and keys (Esc, Ctrl+C) into them |
+| A paired phone or browser | A device signing key enrolled with the pairing card's code | HTTPS (the gateway's certificate; compare its fingerprint with the card) | See every session of the network, type text and keys (Esc, Ctrl+C) into them, upload files for them, and download any file your account can read on their computers |
 | Another computer with the token (`machines.toml`) | The token | **None of its own**: rely on your VPN or LAN | Everything. Accepted only by a machine that has never had other network members |
 | Anyone on the local network | — | — | Find a machine by asking: the answer has its name, port and a tag, never a key or token |
 
@@ -36,6 +36,10 @@ Notes:
   its relay), never with a token alone. The receiving computer chooses the folder, makes the
   name safe, refuses an `upload` folder that is a link, and never replaces a file. A cancelled
   upload leaves no partial file.
+- **Files from and to a phone** pass through the web gateway, which keeps none of them, under the
+  same rules. Each transfer is signed like the page's other requests, and stops when the phone's
+  pairing is removed. Being able to download files adds convenience, not new power: a paired phone
+  can already type commands into your terminals.
 - **The web gateway** is off until you enable it, and listens only on the address you choose.
   An optional [HTTPS hostname](web-ui.md#use-an-https-hostname) adds one exact browser
   origin. A reverse proxy terminating HTTPS can read pairing codes, terminal contents

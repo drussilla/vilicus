@@ -16,6 +16,7 @@
     <link rel="stylesheet" href="/app.css" />
     <script defer src="/xterm.js"></script>
     <script defer src="/gateways.js"></script>
+    <script defer src="/files.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
@@ -71,13 +72,44 @@
         </div>
         <div id="active" hidden>
           <div id="viewport"><div id="terminal"></div></div>
+          <div id="fileBar">
+            <div id="transfer" hidden>
+              <div class="what">
+                <div id="transferText" role="status"></div>
+                <progress id="transferProgress" aria-label="Progress"></progress>
+              </div>
+              <div class="actions">
+                <button type="button" id="saveFile" class="primary">Save</button>
+                <button type="button" id="retryTransfer">Retry</button>
+                <button type="button" id="changePath">Change path</button>
+                <button type="button" id="endTransfer">Cancel</button>
+              </div>
+            </div>
+            <form id="pathForm" hidden>
+              <label for="filePath">File on the session’s computer</label>
+              <input
+                id="filePath"
+                required
+                placeholder="Full path, or relative to the session’s folder"
+                autocapitalize="none"
+                autocomplete="off"
+                autocorrect="off"
+                spellcheck="false"
+              />
+              <div class="actions">
+                <button class="primary">Download</button>
+                <button type="button" id="closePath">Cancel</button>
+              </div>
+            </form>
+          </div>
           <div id="sessionFooter">
             <div id="copyBar" hidden>
               <button type="button" id="doneCopy">Done</button>
               <span id="copyStatus" role="status">Select terminal text</span>
-              <button type="button" id="copySelection" disabled>
-                Copy selection
+              <button type="button" id="downloadSelection" disabled>
+                Download
               </button>
+              <button type="button" id="copySelection" disabled>Copy</button>
             </div>
             <form id="composer">
               <div id="interrupted" role="status" hidden>
@@ -95,6 +127,9 @@
                 </div>
                 <button type="button" id="selectText" disabled>
                   Select text
+                </button>
+                <button type="button" id="downloadFile" disabled>
+                  Download file…
                 </button>
                 <fieldset id="keyControls" disabled>
                   <div id="keys" aria-label="Terminal keys"></div>
@@ -129,6 +164,20 @@
                     <circle cx="15" cy="17" r="3" />
                   </svg>
                 </button>
+                <button
+                  id="attach"
+                  type="button"
+                  aria-label="Attach files"
+                  title="Attach files"
+                  disabled
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      d="M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"
+                    />
+                  </svg>
+                </button>
+                <input id="files" type="file" multiple hidden />
                 <fieldset id="controls" disabled>
                   <label class="sr" for="draft">Terminal input</label>
                   <textarea

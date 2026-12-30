@@ -16,6 +16,7 @@
 mod connection;
 pub mod download;
 pub mod machines;
+pub mod transfer;
 pub mod update;
 pub mod upload;
 

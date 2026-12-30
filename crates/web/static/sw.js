@@ -4,6 +4,7 @@ const shell = [
   "/",
   "/app.js",
   "/gateways.js",
+  "/files.js",
   "/app.css",
   "/xterm.js",
   "/xterm.css",

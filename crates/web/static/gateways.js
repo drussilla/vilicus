@@ -311,9 +311,9 @@ const gatewayClient = (() => {
     save();
     return { machines: found.data.machines, changed };
   }
-  async function connect(id) {
+  async function connect(id, resource = "") {
     const origin = active,
-      path = "/api/session/" + encodeURIComponent(id);
+      path = "/api/session/" + encodeURIComponent(id) + resource;
     const auth = await phone().catch(() => null);
     const token =
       auth?.enrolled &&
@@ -334,7 +334,8 @@ const gatewayClient = (() => {
         AbortSignal.timeout(3500),
       ),
     discover,
-    connect,
+    connect: (id) => connect(id),
+    connectFiles: (id) => connect(id, "/files"),
     get origin() {
       return active;
     },
