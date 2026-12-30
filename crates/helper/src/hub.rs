@@ -1121,6 +1121,28 @@ impl Hub {
         self.workspace.lock().unwrap().offer.subscribe()
     }
 
+    /// Called once after marker reconciliation and before accepting clients. Only
+    /// claiming is synchronous. A slow project or host must not hold up the listener.
+    pub fn restore_on_startup(
+        self: &Arc<Self>,
+        settings: &Path,
+    ) -> Option<tokio::task::JoinHandle<()>> {
+        let enabled = crate::config::auto_restore(settings).unwrap_or_else(|e| {
+            log::line(format!("Automatic session restore disabled: {e}"));
+            false
+        });
+        let work = self.workspace.lock().unwrap().startup(enabled);
+        if work.is_empty() {
+            return None;
+        }
+        let hub = self.clone();
+        Some(tokio::task::spawn_blocking(move || {
+            if let Err(e) = hub.restore_sessions(work, true) {
+                log::line(format!("Automatic session restore incomplete: {e}"));
+            }
+        }))
+    }
+
     pub(crate) fn decide_restore(&self, offer: Uuid, restore: bool) -> Result<(), String> {
         let work = self
             .workspace
@@ -1128,10 +1150,37 @@ impl Hub {
             .unwrap()
             .claim(offer, restore)
             .map_err(|e| e.to_string())?;
+        self.restore_sessions(work, false)
+    }
+
+    fn restore_sessions(
+        &self,
+        work: Vec<(Uuid, crate::workspace::Entry)>,
+        automatic: bool,
+    ) -> Result<(), String> {
         let mut errors = Vec::new();
         let mut retry = Vec::new();
+        let mut conversations = self.workspace.lock().unwrap().other_conversations(&work);
         for (old, mut entry) in work {
-            if self.hosts.get(old).is_some() {
+            // A marker may have appeared since the initial scan or been unreadable.
+            // The old host owns the session in either case.
+            if self.hosts.get(old).is_some()
+                || self
+                    .cfg
+                    .hosts
+                    .markers
+                    .as_ref()
+                    .is_some_and(|dir| dir.join(old.to_string()).try_exists().unwrap_or(true))
+            {
+                continue;
+            }
+            if automatic
+                && self
+                    .claude
+                    .as_ref()
+                    .is_some_and(|c| c.excluded_from_restore(old))
+            {
+                self.forget_workspace(&[old]);
                 continue;
             }
             if let Some(agent) = &mut entry.agent
@@ -1139,15 +1188,27 @@ impl Hub {
             {
                 agent.resume = Some(id);
             }
-            let credential = Uuid::new_v4();
-            let id = crate::claude::mcp_session_id(credential);
             let name = session_name(entry.task.as_deref())
                 .unwrap_or(&entry.cwd)
                 .to_owned();
+            if automatic && let Err(reason) = entry.prepare_automatic(&self.cfg.shell) {
+                retry.push(old);
+                errors.push(format!("{name}: {reason}"));
+                continue;
+            }
+            let conversation = entry.conversation();
+            if automatic && conversation.is_some_and(|c| conversations.contains(&c)) {
+                self.forget_workspace(&[old]);
+                continue;
+            }
+            let credential = Uuid::new_v4();
+            let id = crate::claude::mcp_session_id(credential);
             let req = entry.request();
             if let Err(e) = self.spawn_session(credential, req, Some((old, &entry))) {
                 retry.extend([old, id]);
                 errors.push(format!("{name}: {e:#}"));
+            } else {
+                conversations.extend(conversation);
             }
         }
         if !retry.is_empty() {
@@ -1994,21 +2055,27 @@ impl Hub {
         let command = match &claude {
             Some((sessions, spawn)) => {
                 env.push(("VILICUS_MCP_KEY".into(), Some(credential.to_string())));
-                let codex_exe = if provider == AgentProvider::Codex {
+                if provider == AgentProvider::Codex {
                     env.push(("VILICUS_PROVIDER".into(), Some("codex".into())));
-                    // The test harness may replace the CLI with an arbitrary command.
-                    if sessions.cfg.command_override.is_some() {
-                        None
-                    } else {
-                        let mut effective = base_env();
-                        apply(&mut effective, &env);
-                        let cwd = start.cwd.clone().unwrap_or_else(crate::session::home_dir);
-                        Some(resolve_agent_cli(&sessions.cfg.codex_exe, Path::new(&cwd), &effective)
-                            .ok_or_else(|| refused(format!(
-                                "Cannot start Codex on {}. Install the Codex CLI for this user or add it to the project's PATH.",
-                                self.hostname()
-                            )))?)
-                    }
+                }
+                // A missing Claude would otherwise leave a shell and look like a
+                // successful restore. Check in the project's effective environment.
+                let codex_exe = if sessions.cfg.command_override.is_none()
+                    && (provider == AgentProvider::Codex || resume.is_some())
+                {
+                    let mut effective = base_env();
+                    apply(&mut effective, &env);
+                    let cwd = start.cwd.clone().unwrap_or_else(crate::session::home_dir);
+                    let program = match provider {
+                        AgentProvider::Codex => &sessions.cfg.codex_exe,
+                        AgentProvider::Claude => &sessions.cfg.claude_exe,
+                    };
+                    let exe = resolve_agent_cli(program, Path::new(&cwd), &effective)
+                        .ok_or_else(|| refused(format!(
+                            "Cannot start {provider:?} on {}. Install the {provider:?} CLI for this user or add it to the project's PATH.",
+                            self.hostname()
+                        )))?;
+                    (provider == AgentProvider::Codex).then_some(exe)
                 } else {
                     None
                 };
@@ -2075,6 +2142,9 @@ impl Hub {
             None => command,
         };
         if role == ClaudeRole::Worker
+            && !claude
+                .as_ref()
+                .is_some_and(|(sessions, _)| sessions.excluded_from_restore(id))
             && let Err(e) =
                 self.workspace
                     .lock()

@@ -275,11 +275,26 @@ fn add_lines(text: &mut String, added: &str) {
 
 /// The key of the "Update automatically" switch.
 const AUTO_UPDATE: &str = "auto_update";
+const AUTO_RESTORE: &str = "auto_restore";
+
+/// Whether to reopen lost terminals on this computer. An unreadable choice never
+/// authorizes a launch.
+pub fn auto_restore(path: &Path) -> io::Result<bool> {
+    read_switch(path, AUTO_RESTORE)
+}
+
+pub fn set_auto_restore(path: &Path, on: bool) -> io::Result<()> {
+    set_switch(path, AUTO_RESTORE, on)
+}
 
 /// Whether this computer updates itself (`auto_update` in `path`): yes when the key or the file
 /// is missing. An unreadable file or value is an error, and the caller must not update then:
 /// the switch may be off.
 pub fn auto_update(path: &Path) -> io::Result<bool> {
+    read_switch(path, AUTO_UPDATE)
+}
+
+fn read_switch(path: &Path, key: &str) -> io::Result<bool> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(true),
@@ -287,12 +302,12 @@ pub fn auto_update(path: &Path) -> io::Result<bool> {
     };
     let table: toml::Table =
         toml::from_str(&text).map_err(|e| invalid(path, syntax_error(&text, &e)))?;
-    match table.get(AUTO_UPDATE) {
+    match table.get(key) {
         None => Ok(true),
         Some(Value::Boolean(on)) => Ok(*on),
         Some(_) => Err(invalid(
             path,
-            format!("is not valid: {AUTO_UPDATE} must be true or false"),
+            format!("is not valid: {key} must be true or false"),
         )),
     }
 }
@@ -300,24 +315,25 @@ pub fn auto_update(path: &Path) -> io::Result<bool> {
 /// Turns "Update automatically" on or off in `path`. Creates the file (with a new token) if
 /// needed and keeps everything else in it, like [`set_options`]. An invalid value is replaced.
 pub fn set_auto_update(path: &Path, on: bool) -> io::Result<()> {
-    #[derive(Deserialize)]
-    struct Span {
-        auto_update: Option<Spanned<Value>>,
-    }
+    set_switch(path, AUTO_UPDATE, on)
+}
+
+fn set_switch(path: &Path, key: &str, on: bool) -> io::Result<()> {
     load_or_create_token(path)?;
     let text = fs::read_to_string(path)?;
     let before = contents(path, &text)?;
-    let span: Span = toml::from_str(&text).map_err(|e| invalid(path, syntax_error(&text, &e)))?;
+    let spans: std::collections::BTreeMap<String, Spanned<Value>> =
+        toml::from_str(&text).map_err(|e| invalid(path, syntax_error(&text, &e)))?;
     let mut updated = text.clone();
-    match span.auto_update {
+    match spans.get(key) {
         Some(value) => updated.replace_range(value.span(), &on.to_string()),
-        None => add_lines(&mut updated, &format!("{AUTO_UPDATE} = {on}\n")),
+        None => add_lines(&mut updated, &format!("{key} = {on}\n")),
     }
     // What was meant must be what is read back, and nothing else may change.
     let after = contents(path, &updated)?;
     let table: toml::Table =
         toml::from_str(&updated).map_err(|e| invalid(path, syntax_error(&updated, &e)))?;
-    if after != before || table.get(AUTO_UPDATE) != Some(&Value::Boolean(on)) {
+    if after != before || table.get(key) != Some(&Value::Boolean(on)) {
         return Err(io::Error::other(format!(
             "couldn't update {}: the edited file reads differently",
             path.display()

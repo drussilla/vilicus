@@ -1859,6 +1859,14 @@ impl Claude {
         Uuid::parse_str(&lock(&self.state).records.get(&id)?.claude_session).ok()
     }
 
+    /// Includes older workspaces written before assignments were excluded. The process
+    /// watch may already have ended a record because its host was lost at reboot.
+    pub(crate) fn excluded_from_restore(&self, id: Uuid) -> bool {
+        lock(&self.state).records.get(&id).is_some_and(|r| {
+            r.role != ClaudeRole::Worker || r.close_on_completion || r.state == ClaudeState::Unknown
+        })
+    }
+
     pub fn provider(&self, id: Uuid) -> Option<AgentProvider> {
         lock(&self.state)
             .records
