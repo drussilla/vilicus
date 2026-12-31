@@ -236,6 +236,7 @@ async fn a_broken_network_file_is_told_to_this_computers_windows() {
         Some(ServerMsg::Error {
             message,
             request: None,
+            ..
         }) => {
             assert!(message.contains("network file"), "{message}");
             assert!(message.contains("only from this computer"), "{message}");

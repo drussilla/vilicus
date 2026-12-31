@@ -640,7 +640,7 @@ impl Section {
     /// A machine's answer to the last Save.
     pub fn answered(&mut self, outcome: Outcome) {
         match outcome {
-            Outcome::Failed(message) => self.error = Some(message),
+            Outcome::Failed(message) | Outcome::DirenvFailed(message) => self.error = Some(message),
             // Not an answer to controller settings; read as the failure it would have been.
             Outcome::FolderMissing(folder) => {
                 self.error = Some(format!("Folder not found: {folder}"));

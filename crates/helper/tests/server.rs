@@ -250,6 +250,7 @@ async fn spawn_with_missing_folder_fails() {
             project: None,
             task: None,
             claude: None,
+            without_direnv: false,
             request: None,
         },
     )
@@ -452,6 +453,7 @@ async fn the_controllers_feature_comes_with_a_claude_config_and_read_turns_answe
                 args: String::new(),
                 from: None,
             }),
+            without_direnv: false,
             request: Some(1),
         },
     )
@@ -512,7 +514,8 @@ async fn the_controllers_feature_comes_with_a_claude_config_and_read_turns_answe
             name: "Acme".into(),
             color: "#558855".into(),
             folder: dir.path().display().to_string(),
-            direnv: false,
+            // It can't load: the folder has no `.envrc`, or direnv isn't installed.
+            direnv: true,
         },
         None,
     )
@@ -528,6 +531,7 @@ async fn the_controllers_feature_comes_with_a_claude_config_and_read_turns_answe
                 prompt: Some("Review this".into()),
                 ..Default::default()
             },
+            without_direnv: true,
             request: 8,
         },
     )
@@ -682,6 +686,7 @@ async fn queue_message_over_the_wire() {
             Some(ServerMsg::Error {
                 message,
                 request: Some(3 | 4),
+                ..
             }) => assert_eq!(message, update),
             other => panic!("expected the refusal, got {other:?}"),
         }
@@ -691,6 +696,7 @@ async fn queue_message_over_the_wire() {
         Some(ServerMsg::Error {
             message,
             request: None,
+            ..
         }) => assert_eq!(message, update),
         other => panic!("expected the refusal, got {other:?}"),
     }
@@ -851,6 +857,7 @@ async fn list_answers_a_featured_client_in_full_and_updates_follow_it() {
             project: None,
             task: None,
             claude: None,
+            without_direnv: false,
             request: Some(12),
         },
     )

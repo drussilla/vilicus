@@ -98,8 +98,12 @@ release build of the app takes ~1 min (ARM64 native).
   `features: ["projects"]` in `auth` (an old app reports unknown message types as errors);
   `auth_ok` always lists the helper's `features`. `spawn`, `set_project`, `remove_project` and
   `set_task` echo the optional `request` id in `spawned`/`error`/`ok`; without an id a success
-  is silent. Spawns the helper refuses (`hub::Refused`: unknown project, direnv's answer) reach
-  the client verbatim; other spawn failures keep the `spawn failed: ` prefix. A spawn is
+  is silent. Spawns the helper refuses (`hub::Refused`: unknown project, a bad name;
+  `hub::DirenvFailed`) reach the client verbatim; other spawn failures keep the `spawn failed: `
+  prefix. A direnv failure's `error` also carries `direnv: true` (older clients ignore it): the
+  window then offers the same spawn with `without_direnv`. Only that manual start sets it: it is
+  never saved, and restores, schedules, controllers and `vilicus mcp` follow the project's
+  setting and stop at the failure. A spawn is
   answered from its own task (direnv may take its whole timeout), so its `spawned`/`error` can
   come after the answers to later requests.
 - **A session's name is its `task` label:** tasks as a level between project and session are gone

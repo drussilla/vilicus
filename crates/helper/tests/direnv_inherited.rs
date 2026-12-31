@@ -64,7 +64,9 @@ async fn an_environment_that_cannot_be_undone_stops_project_sessions_only() {
 
     send(&mut ws, spawn_in("Acme", None, "Write-Output x", 2)).await;
     match recv_until(&mut ws, |m| matches!(m, ServerMsg::Error { .. }), TIMEOUT).await {
-        Some(ServerMsg::Error { message, request }) => {
+        Some(ServerMsg::Error {
+            message, request, ..
+        }) => {
             assert_eq!(request, Some(2));
             assert!(message.contains("can't undo it"), "{message}");
         }

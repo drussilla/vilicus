@@ -139,7 +139,7 @@ pub struct ProjectForm {
 }
 
 impl ProjectForm {
-    /// A form for a new project: Load direnv on, and the first palette colour none of
+    /// A form for a new project: Load direnv off, and the first palette colour none of
     /// `projects` uses (the palette starts over when all are taken).
     pub fn new(projects: &[ProjectNode], machine_count: usize) -> ProjectForm {
         let color = PALETTE
@@ -152,7 +152,7 @@ impl ProjectForm {
             description: String::new(),
             name: String::new(),
             color,
-            direnv: true,
+            direnv: false,
             browser: None,
             folders: vec![String::new(); machine_count],
             pending: Vec::new(),
@@ -295,7 +295,7 @@ impl ProjectForm {
     fn answered(&mut self, m: usize, outcome: Outcome) {
         self.missing.remove(&m);
         match outcome {
-            Outcome::Failed(message) => {
+            Outcome::Failed(message) | Outcome::DirenvFailed(message) => {
                 self.errors.insert(m, message);
             }
             // Nothing stored: the next Save confirms (`confirms`).
@@ -1360,7 +1360,7 @@ mod tests {
                 name: name.into(),
                 color: "#7C6CF2".into(),
                 folder: folder.into(),
-                direnv: true,
+                direnv: false,
             },
             previous_name: previous.map(Into::into),
             create_folder: false,
@@ -1518,10 +1518,15 @@ mod tests {
         form.color = [124, 108, 242];
         form.direnv = true;
         form.folders[1].clear();
+        // Load direnv, turned on here, is saved with the rest.
+        let mut renamed = set(0, "Acme Corp", r"C:\Work\Acme", Some("Acme"));
+        if let ProjectOp::Set { project, .. } = &mut renamed {
+            project.direnv = true;
+        }
         assert_eq!(
             save_ops(&form, &machines, &[0, 1]),
             Ok(vec![
-                set(0, "Acme Corp", r"C:\Work\Acme", Some("Acme")),
+                renamed,
                 ProjectOp::Remove {
                     machine: 1,
                     name: "Acme".into()
@@ -1769,9 +1774,9 @@ mod tests {
     }
 
     #[test]
-    fn new_forms_load_direnv_and_take_the_first_unused_colour() {
+    fn new_forms_leave_direnv_off_and_take_the_first_unused_colour() {
         let form = ProjectForm::new(&[], 2);
-        assert!(form.direnv);
+        assert!(!form.direnv);
         assert_eq!(form.color, PALETTE[0]);
         assert_eq!(form.folders, ["", ""]);
         assert_eq!(form.editing, None);

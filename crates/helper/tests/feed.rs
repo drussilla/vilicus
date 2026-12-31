@@ -259,7 +259,9 @@ async fn ok_and_entry(
         match next(ws, TIMEOUT).await {
             Next::Msg(ServerMsg::Ok { request: r }) if r == request => ok = true,
             Next::Msg(ServerMsg::FeedEntry { entry }) if pred(&entry) => found = Some(entry),
-            Next::Msg(ServerMsg::Error { message, request }) => {
+            Next::Msg(ServerMsg::Error {
+                message, request, ..
+            }) => {
                 panic!("error {message:?} for request {request:?}")
             }
             Next::Msg(_) => {}
@@ -318,6 +320,7 @@ async fn a_post_reaches_controllers_windows_only() {
         Some(ServerMsg::Error {
             message,
             request: Some(2),
+            ..
         }) => assert_eq!(message, NO_FEATURE),
         other => panic!("expected the refusal, got {other:?}"),
     }
@@ -410,6 +413,7 @@ async fn a_post_reaches_controllers_windows_only() {
         Some(ServerMsg::Error {
             message,
             request: Some(7),
+            ..
         }) => assert_eq!(message, NOT_WAITING),
         other => panic!("expected the refusal, got {other:?}"),
     }
@@ -430,6 +434,7 @@ async fn a_post_reaches_controllers_windows_only() {
             Some(ServerMsg::Error {
                 message,
                 request: Some(8 | 9),
+                ..
             }) => assert_eq!(message, NO_FEATURE),
             other => panic!("expected the refusal, got {other:?}"),
         }

@@ -50,13 +50,7 @@ fn command_session_survives_helper_restart_and_accepts_input() {
             cwd: Some(dir.path().to_str().unwrap().into()),
             cols: 80,
             rows: 24,
-            project: None,
-            task: None,
-            claude: None,
-            provider: Default::default(),
-            role: Default::default(),
-            extras: vec![],
-            client: None,
+            ..Default::default()
         })
         .unwrap();
     first.0.take().unwrap().shutdown();

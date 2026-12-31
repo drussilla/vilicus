@@ -20,8 +20,9 @@ alone.
 - Shells open at a fresh prompt in the last recorded filesystem directory, falling back
   to the launch directory if no change was recorded. This also applies to an open shell
   after its agent ended. Vilicus uses the computer's current shell. Shell profiles and
-  configured project direnv settings still apply. Commands, running processes, scrollback
-  and unsaved editor state cannot be recovered.
+  configured project direnv settings still apply, also to a session you started with **Start
+  without direnv**: if direnv fails, that session isn't restored and Vilicus shows why.
+  Commands, running processes, scrollback and unsaved editor state cannot be recovered.
 - Closing a session or ending its terminal removes it from recovery. Closing only the
   window leaves it running. Controller and child assignments that close on completion
   are excluded. Project and root controllers follow their own startup settings.

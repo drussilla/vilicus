@@ -692,6 +692,7 @@ async fn a_controllers_window_gets_settings_and_pause() {
         Some(ServerMsg::Error {
             message,
             request: Some(3),
+            ..
         }) => assert_eq!(message, "Summary time must look like 09:00"),
         other => panic!("expected the refusal, got {other:?}"),
     }
@@ -714,6 +715,7 @@ async fn a_controllers_window_gets_settings_and_pause() {
             Some(ServerMsg::Error {
                 message,
                 request: Some(r),
+                ..
             }) if r == request => assert_eq!(message, NO_FEATURE),
             other => panic!("expected the refusal, got {other:?}"),
         }
@@ -2888,6 +2890,7 @@ async fn ask(ws: &mut Ws, msg: ClientMsg, request: u64) -> Result<(), String> {
         Some(ServerMsg::Error {
             message,
             request: Some(r),
+            ..
         }) if r == request => Err(message),
         other => panic!("expected the answer to {request}, got {other:?}"),
     }

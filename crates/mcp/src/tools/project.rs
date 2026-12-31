@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use tokio::time::{Duration, Instant};
 use vilicus_client::{
     AgentProvider, Allowance, ClaudeRole, ClaudeSpawn, ClaudeState, Client, CodexSpawn, FeedAuthor,
-    FeedEntry, FeedKind, FeedSession, MessageFrom, NewEntry, Outcome, Screen, SessionInfo,
-    SessionStatus, SessionTurns, UNNAMED_SESSION, Uuid, session_name,
+    FeedEntry, FeedKind, FeedSession, MessageFrom, NewEntry, NewSession, Outcome, Screen,
+    SessionInfo, SessionStatus, SessionTurns, UNNAMED_SESSION, Uuid, session_name,
 };
 use vilicus_helper::check_entry;
 use vilicus_term::{Pos, text_between};
@@ -523,32 +523,33 @@ pub(super) async fn start_session(
     let from = Some(sender(server, p)?);
     let prompt = Some(prompt);
     let args = String::new();
+    let new = NewSession {
+        project: p,
+        task: &task,
+        cols,
+        rows,
+        without_direnv: false,
+    };
     let request = match provider {
         AgentProvider::Claude => client.spawn_claude(
             m,
-            p,
-            &task,
+            new,
             ClaudeSpawn {
                 skip_permissions,
                 prompt,
                 args,
                 from,
             },
-            cols,
-            rows,
         ),
         AgentProvider::Codex => client.spawn_codex(
             m,
-            p,
-            &task,
+            new,
             CodexSpawn {
                 skip_permissions,
                 prompt,
                 args,
                 from,
             },
-            cols,
-            rows,
         ),
     };
     // A cold start can queue, undo the inherited environment, load the
@@ -566,7 +567,7 @@ pub(super) async fn start_session(
         })?;
     match outcome {
         Outcome::Spawned(id) => Ok(ToolResult::json(&json!({"id": id, "machine": all[m].name}))),
-        Outcome::Failed(why) => Err(why),
+        Outcome::Failed(why) | Outcome::DirenvFailed(why) => Err(why),
         other => Err(unexpected(&other)),
     }
 }

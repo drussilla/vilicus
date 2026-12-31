@@ -108,6 +108,9 @@ pub struct SessionForm {
     pub selection: Option<(usize, Uuid)>,
     /// Why the last Start failed: the helper's answer or the form's own check.
     pub error: Option<String>,
+    /// The machine whose direnv failed at the last Start: "Start without direnv" is offered
+    /// while the form still names it.
+    pub direnv_failed: Option<usize>,
     /// The project's name when the form opened, shown if the project leaves the tree.
     pub project: String,
 }
@@ -127,6 +130,7 @@ impl Default for SessionForm {
             pending: None,
             selection: None,
             error: None,
+            direnv_failed: None,
             project: String::new(),
         }
     }
@@ -151,6 +155,8 @@ pub enum SidebarAction {
         project: String,
         name: String,
         launch: Launch,
+        /// Skip the project's direnv ("Start without direnv").
+        without_direnv: bool,
         /// The form's project (its key).
         form: String,
     },
@@ -258,6 +264,7 @@ impl SidebarState {
             pending: None,
             selection: None,
             error: None,
+            direnv_failed: None,
             project: project.to_owned(),
         };
     }
@@ -286,6 +293,7 @@ impl SidebarState {
             f.pending = Some((machine, request));
             f.selection = selection;
             f.error = None;
+            f.direnv_failed = None;
         } else {
             self.abandoned.push((machine, request));
         }
@@ -295,8 +303,8 @@ impl SidebarState {
     /// `Spawned` with the machine's `spawned` notice of the same session, so that notice
     /// doesn't select it again later. `Spawned` closes the waiting form and returns the
     /// session to select, unless the user selected another session since Start (`selected`
-    /// is the selection now; see [`select_started`]); `Failed` keeps the form open with the
-    /// message. Answers to forms closed meanwhile are dropped.
+    /// is the selection now; see [`select_started`]); `Failed` and `DirenvFailed` keep the
+    /// form open with the message. Answers to forms closed meanwhile are dropped.
     pub fn take_answers(
         &mut self,
         m: usize,
@@ -328,6 +336,11 @@ impl SidebarState {
             }
             Outcome::Failed(message) => {
                 self.session_form.error = Some(message);
+                None
+            }
+            Outcome::DirenvFailed(message) => {
+                self.session_form.error = Some(message);
+                self.session_form.direnv_failed = Some(machine);
                 None
             }
             // Not an answer to a spawn.
@@ -1850,7 +1863,7 @@ fn session_form(
     };
     let form = &mut state.session_form;
     let waiting = form.pending.is_some();
-    let (mut submit, mut cancel) = (false, false);
+    let (mut submit, mut without_direnv, mut cancel) = (false, false, false);
     ui.add_space(2.0);
     Frame::new()
         .fill(color(theme::ITEM_HOVER))
@@ -1899,9 +1912,17 @@ fn session_form(
                     submit |= entered(ui, &r);
                 }
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let start = if waiting { "Starting…" } else { "Start" };
                 submit |= ui.add_enabled(!waiting, Button::new(start)).clicked();
+                if !waiting && form.direnv_failed == Some(form.machine) {
+                    without_direnv = ui
+                        .button("Start without direnv")
+                        .on_hover_text(
+                            "Only this session: the project's Load direnv setting stays as it is",
+                        )
+                        .clicked();
+                }
                 let close = ui.button("Cancel");
                 let close = if waiting {
                     close.on_hover_text("Closes the form; the session may still start")
@@ -1922,7 +1943,7 @@ fn session_form(
             }
         });
 
-    if submit && !waiting {
+    if (submit || without_direnv) && !waiting {
         match check_session_form(form, choices) {
             Err(e) => form.error = Some(e),
             Ok(())
@@ -1967,6 +1988,7 @@ fn session_form(
                     project,
                     name: typed_name(form).to_owned(),
                     launch,
+                    without_direnv,
                     form: key,
                 });
             }
@@ -2814,6 +2836,60 @@ mod tests {
     }
 
     #[test]
+    fn a_direnv_failure_offers_a_start_without_it() {
+        const OFFER: &str = "Start without direnv";
+        let ctx = egui::Context::default();
+        let (tree, mut machines) = sample();
+        machines[0].controllers_feature = true;
+        let mut state = state_for(&machines);
+        let shapes = open_form_with_name(&ctx, &tree, &machines, &mut state);
+        assert!(find_text(&shapes, OFFER).is_none(), "nothing failed yet");
+        state.session_form.prompt = "Fix it".into();
+        let answer = |state: &mut SidebarState, outcome: Outcome| {
+            state.started("acme".into(), 0, 7, None);
+            assert_eq!(state.session_form.direnv_failed, None, "a new try");
+            let mut outcomes = HashMap::from([(7, outcome)]);
+            assert_eq!(state.take_answers(0, &mut outcomes, &mut None, None), None);
+        };
+
+        // Any other failure: only the message.
+        answer(&mut state, Outcome::Failed("no such folder".into()));
+        let (_, shapes) = frames_with(&ctx, &tree, &machines, &mut state, vec![vec![]]);
+        assert!(find_text(&shapes, "no such folder").is_some());
+        assert!(find_text(&shapes, OFFER).is_none());
+
+        answer(&mut state, Outcome::DirenvFailed("direnv failed".into()));
+        let (_, shapes) = frames_with(&ctx, &tree, &machines, &mut state, vec![vec![]; 2]);
+        assert!(find_text(&shapes, "direnv failed").is_some());
+        let mut started = |text: &str| {
+            let button = find_text(&shapes, text).expect(text).center();
+            let (actions, _) = frames_with(&ctx, &tree, &machines, &mut state, click_at(button));
+            match actions.as_slice() {
+                [
+                    SidebarAction::StartSession {
+                        name,
+                        launch: Launch::Claude(claude),
+                        without_direnv,
+                        ..
+                    },
+                ] => {
+                    assert_eq!(name, "Login bug", "as typed");
+                    assert_eq!(claude.prompt.as_deref(), Some("Fix it"));
+                    *without_direnv
+                }
+                other => panic!("{other:?}"),
+            }
+        };
+        assert!(!started("Start"), "tries direnv again");
+        assert!(started(OFFER));
+
+        // Another machine's direnv hasn't failed.
+        state.session_form.machine = 1;
+        let (_, shapes) = frames_with(&ctx, &tree, &machines, &mut state, vec![vec![]]);
+        assert!(find_text(&shapes, OFFER).is_none());
+    }
+
+    #[test]
     fn a_form_closed_while_waiting_still_has_its_answer_taken() {
         for reopen in [false, true] {
             let mut state = SidebarState::default();
@@ -3208,6 +3284,7 @@ mod tests {
                     project,
                     name,
                     launch: Launch::Command(command),
+                    without_direnv: false,
                     form: key,
                 },
             ] => {

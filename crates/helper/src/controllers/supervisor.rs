@@ -663,6 +663,7 @@ fn start(hub: &Hub, claude: &Claude, c: &ControllerInfo, restart: bool) -> Resul
         role,
         extras,
         client: None,
+        without_direnv: false,
     };
     match hub.spawn_with_credential(credential, req) {
         Ok(_) => Ok(id),

@@ -1032,6 +1032,7 @@ async fn reset_leaves_and_the_old_key_opens_nothing() {
             Next::Msg(ServerMsg::Error {
                 request: Some(1),
                 message,
+                ..
             }) => answered = Some(Err(message)),
             Next::Msg(ServerMsg::Network { info }) if info.members.len() == 1 => told = true,
             Next::Msg(_) => {}

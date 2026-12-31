@@ -11,12 +11,19 @@ Choose a starting location on that machine, open subfolders, then click **Use th
 Save the form to apply your choice. You can also type a full path, including when a helper
 is too old to offer browsing.
 
-With **Load direnv** on, a project's sessions start with the environment of the folder's
-`.envrc`. That needs direnv for Windows, and the bash it runs the `.envrc` with (for example
-Git Bash), installed on every machine whose projects use it. Run `direnv allow` in the folder
-yourself: the helper never does. A project session that can't get its environment doesn't
-start, and neither does one whose `.envrc` loads no variables (as a denied one may); the app
-shows why. Plain sessions (**+ Shell**) never run direnv.
+**Load direnv** is off for a new project. With it on, a project's sessions start with the
+environment of the folder's `.envrc`. That needs direnv for Windows, and the bash it runs the
+`.envrc` with (for example Git Bash), installed on every machine whose projects use it. Run
+`direnv allow` in the folder yourself: the helper never does. A project session that can't get its
+environment doesn't start, and neither does one whose `.envrc` loads no variables (as a denied
+one may); the app shows why. Plain sessions (**+ Shell**) never run direnv.
+
+When direnv fails, the **+** form keeps what you typed and offers **Start without direnv**.
+That starts this one session without the project's environment; the project's setting stays
+as it is, and **Start** tries direnv again. The choice is for that one start: [restoring the
+session](workspace-restore.md) later follows the project's setting again. A machine with an
+older Vilicus shows only the error. Restored sessions, schedules, controllers and the sessions
+controllers start never skip direnv: they report the error.
 
 On a busy machine, Vilicus gives the project's `direnv export json` up to 90 seconds.
 Each start loads the environment once. The helper keeps up to 2 MiB of export data

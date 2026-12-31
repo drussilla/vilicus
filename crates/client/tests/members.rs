@@ -16,7 +16,7 @@ use tokio::{net::TcpListener, runtime::Runtime};
 use tokio_tungstenite::{accept_async, tungstenite::Message};
 use vilicus_client::{
     ConnState, DesktopState, FEATURE_NETWORK, JoinProgress, MachineConfig, MachineState,
-    NetworkKey, Outcome, RELAY_AFTER, RelayVia, Uuid,
+    NetworkKey, NewSession, Outcome, RELAY_AFTER, RelayVia, Uuid,
 };
 use vilicus_helper::{HubConfig, discovery::spawn_responder_on, network::DiscoveryConfig};
 use vilicus_protocol::{PROTOCOL_VERSION, ServerMsg};
@@ -630,7 +630,14 @@ fn terminal_file_upload_through_a_relay_goes_to_the_projects_folder() {
     };
     c.client.set_project(1, atlas, None, false);
     wait_for(&c, 1, |s| !s.projects.is_empty(), TIMEOUT);
-    c.client.spawn_task(1, "atlas", "Fix login", "", 80, 24);
+    let new = NewSession {
+        project: "atlas",
+        task: "Fix login",
+        cols: 80,
+        rows: 24,
+        without_direnv: false,
+    };
+    c.client.spawn_task(1, new, "");
     wait_for(&c, 1, |s| s.spawned.is_some(), TIMEOUT);
     let session = c.client.lock(1).spawned.unwrap();
     let here = tempfile::tempdir().unwrap();
