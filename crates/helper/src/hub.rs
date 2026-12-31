@@ -109,10 +109,13 @@ pub struct SpawnRequest {
     /// computer, see [`Hub::queue_message`]); its first prompt's `from` then follows the
     /// sender rules of a queued message. `None`: the background part's own.
     pub client: Option<bool>,
+    /// Start without the project's direnv, whatever its setting (see [`DirenvFailed`]). Only
+    /// for this start: it isn't saved, so a restore follows the project's setting.
+    pub without_direnv: bool,
 }
 
-/// Why a spawn was refused before anything started (an unknown project, direnv's answer, a bad
-/// task name). The text is a complete sentence for the user; other spawn errors are not.
+/// Why a spawn was refused before anything started (an unknown project, a bad task name). The
+/// text is a complete sentence for the user; other spawn errors are not.
 #[derive(Debug)]
 pub struct Refused(pub String);
 
@@ -123,6 +126,19 @@ impl std::fmt::Display for Refused {
 }
 
 impl std::error::Error for Refused {}
+
+/// direnv couldn't load the project's environment, so nothing started; the same request with
+/// `without_direnv` starts. The text is a complete sentence for the user, like [`Refused`]'s.
+#[derive(Debug)]
+pub struct DirenvFailed(pub String);
+
+impl std::fmt::Display for DirenvFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for DirenvFailed {}
 
 /// Where a session starts and with what: the parts of a [`StartSpec`] a request settles.
 struct Start {
@@ -1898,11 +1914,11 @@ impl Hub {
     }
 
     /// Starts a session in a new session host. A start the host reports as failed is an error
-    /// with the host's reason; a refusal is a [`Refused`]. A Claude session runs `claude` with
-    /// Vilicus's hooks, and its record (`Starting`, the first prompt queued) exists before its
-    /// host starts. Only the root controller has a task without a project. Blocking: may run
-    /// direnv (up to its timeout), then waits for the host to start the session (see
-    /// [`Hosts::spawn`]).
+    /// with the host's reason; a refusal is a [`Refused`] or a [`DirenvFailed`]. A Claude
+    /// session runs `claude` with Vilicus's hooks, and its record (`Starting`, the
+    /// first prompt queued) exists before its host starts. Only the root controller has a task
+    /// without a project. Blocking: may run direnv (up to its timeout), then waits for the host
+    /// to start the session (see [`Hosts::spawn`]).
     pub fn spawn(&self, req: SpawnRequest) -> anyhow::Result<SessionInfo> {
         self.spawn_with_credential(Uuid::new_v4(), req)
     }
@@ -1946,6 +1962,7 @@ impl Hub {
             role,
             mut extras,
             client,
+            without_direnv,
         } = req;
         let refused = |why: String| anyhow::Error::new(Refused(why));
         // Settled before direnv runs, which may take long.
@@ -1989,13 +2006,12 @@ impl Hub {
         let mut start = match project {
             // Only Vilicus's own controllers may take the controllers' task names; a restored
             // session's may read as one only since names are cleaned.
-            Some(name) => self
-                .project_start(
-                    &name,
-                    task,
-                    matches!(role, ClaudeRole::Controller | ClaudeRole::Root) || restore.is_some(),
-                )
-                .map_err(refused)?,
+            Some(name) => self.project_start(
+                &name,
+                task,
+                matches!(role, ClaudeRole::Controller | ClaudeRole::Root) || restore.is_some(),
+                without_direnv,
+            )?,
             // The root controller (`Root controller`, in its own folder) is in no project.
             None if task.is_some() && role != ClaudeRole::Root => {
                 return Err(refused("A session name needs a project".into()));
@@ -2481,38 +2497,38 @@ impl Hub {
     }
 
     /// How a session of project `name` starts: in the project's folder, with the inherited
-    /// direnv state undone and the project's own loaded if it uses direnv, labelled. The
-    /// controllers' task names are refused unless `reserved_ok`. Blocking: may run direnv,
-    /// never under a lock.
+    /// direnv state undone and the project's own loaded if it uses direnv (not
+    /// `without_direnv`), labelled. The controllers' task names are refused unless
+    /// `reserved_ok`. An error is a [`Refused`] or a [`DirenvFailed`]. Blocking: may run
+    /// direnv, never under a lock.
     fn project_start(
         &self,
         name: &str,
         task: Option<String>,
         reserved_ok: bool,
-    ) -> Result<Start, String> {
+        without_direnv: bool,
+    ) -> anyhow::Result<Start> {
         let task = match task {
-            Some(task) if reserved_ok => Some(check_name("Session", &task)?),
-            Some(task) => Some(check_task_name(&task)?),
+            Some(task) if reserved_ok => Some(check_name("Session", &task).map_err(Refused)?),
+            Some(task) => Some(check_task_name(&task).map_err(Refused)?),
             None => None,
         };
         let host = self.hostname();
-        let project = self
-            .projects
-            .lock()
-            .unwrap()
-            .get(name)
-            .ok_or_else(|| format!("Project {} has no folder on {host}", name.trim()))?;
+        let project =
+            self.projects.lock().unwrap().get(name).ok_or_else(|| {
+                Refused(format!("Project {} has no folder on {host}", name.trim()))
+            })?;
         // Checked here: run in a missing folder, direnv would look as if it weren't installed;
         // and `projects.toml` may have been edited by hand.
-        check_folder(&project.folder)?;
+        check_folder(&project.folder).map_err(Refused)?;
         let mut env = self.inherited().clone().map_err(|why| {
-            format!(
+            Refused(format!(
                 "This helper was started from a shell with a direnv environment loaded and \
                  can't undo it ({why}); quit Vilicus from the tray and start it again from \
                  outside any project folder"
-            )
+            ))
         })?;
-        if project.direnv {
+        if project.direnv && !without_direnv {
             let mut base = base_env();
             apply(&mut base, &env);
             let direnv = &self.cfg.direnv;
@@ -2526,8 +2542,9 @@ impl Hub {
                 Err(DirenvError::TimedOut(_)) => "timeout",
                 Err(_) => "error",
             });
-            let loaded = loaded
-                .map_err(|e| e.message(host, &project.name, &project.folder, direnv.timeout))?;
+            let loaded = loaded.map_err(|e| {
+                DirenvFailed(e.message(host, &project.name, &project.folder, direnv.timeout))
+            })?;
             env.extend(loaded);
         }
         Ok(Start {
@@ -3082,10 +3099,21 @@ mod tests {
             .unwrap();
         let e = hub
             .spawn(request("", Some("Acme"), Some("Login bug")))
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("direnv: error .envrc is blocked"), "{e}");
+            .unwrap_err();
+        let DirenvFailed(why) = e.downcast_ref().expect("told apart from a refusal");
+        assert!(why.contains("direnv: error .envrc is blocked"), "{why}");
         assert!(hub.list().is_empty());
+
+        // The user chose to go on without it: only this start, not the project's setting.
+        let started = hub
+            .spawn(SpawnRequest {
+                without_direnv: true,
+                ..request("", Some("Acme"), Some("Login bug"))
+            })
+            .unwrap();
+        assert_eq!(labels(&hub, started.id), some("Acme", "Login bug"));
+        assert!(hub.projects()[0].direnv);
+        assert!(hub.spawn(request("", Some("Acme"), None)).is_err());
     }
 
     #[test]

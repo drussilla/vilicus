@@ -54,7 +54,9 @@ async fn expect_ok(ws: &mut Ws, request: u64) {
 
 async fn expect_error(ws: &mut Ws) -> (String, Option<u64>) {
     match recv_until(ws, |m| matches!(m, ServerMsg::Error { .. }), TIMEOUT).await {
-        Some(ServerMsg::Error { message, request }) => (message, request),
+        Some(ServerMsg::Error {
+            message, request, ..
+        }) => (message, request),
         other => panic!("expected error, got {other:?}"),
     }
 }
@@ -369,7 +371,7 @@ async fn a_session_still_starting_follows_its_projects_new_name() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_refused_spawn_echoes_its_request() {
+async fn a_direnv_failure_echoes_its_request_and_can_be_passed_over() {
     let tools = tempfile::tempdir().unwrap();
     let fake = fake_direnv(
         tools.path(),
@@ -382,11 +384,40 @@ async fn a_refused_spawn_echoes_its_request() {
     expect_ok(&mut a, 1).await;
 
     send(&mut a, spawn_in("Acme", None, "Write-Output x", 8)).await;
-    let (message, request) = expect_error(&mut a).await;
-    assert_eq!(request, Some(8));
-    assert!(message.contains("the .envrc is untrusted"), "{message}");
-    assert!(!message.starts_with("spawn failed"), "{message}");
+    match recv_until(&mut a, |m| matches!(m, ServerMsg::Error { .. }), TIMEOUT).await {
+        Some(ServerMsg::Error {
+            message,
+            request: Some(8),
+            direnv: true,
+        }) => {
+            assert!(message.contains("the .envrc is untrusted"), "{message}");
+            assert!(!message.starts_with("spawn failed"), "{message}");
+        }
+        other => panic!("expected direnv's failure, got {other:?}"),
+    }
     assert!(hub.list().is_empty(), "a refused spawn left a session");
+
+    let mut again = spawn_in("Acme", Some("Fix bug"), "Write-Output 'v:<plain>'", 9);
+    if let ClientMsg::Spawn { without_direnv, .. } = &mut again {
+        *without_direnv = true;
+    }
+    send(&mut a, again).await;
+    let reply = recv_until(
+        &mut a,
+        |m| matches!(m, ServerMsg::Spawned { .. } | ServerMsg::Error { .. }),
+        TIMEOUT,
+    )
+    .await;
+    let Some(ServerMsg::Spawned {
+        session,
+        request: Some(9),
+    }) = reply
+    else {
+        panic!("expected spawned, got {reply:?}");
+    };
+    assert_eq!(session.project.as_deref(), Some("Acme"));
+    assert_eq!(session.task.as_deref(), Some("Fix bug"));
+    attach_until(&mut a, session.id, 100, 30, |row| row == "v:<plain>").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -404,10 +435,16 @@ async fn a_removed_project_is_refused_with_its_request() {
     expect_ok(&mut a, 2).await;
 
     send(&mut a, spawn_in("Acme", None, "Write-Output x", 9)).await;
-    let (message, request) = expect_error(&mut a).await;
-    assert_eq!(request, Some(9));
-    assert!(message.contains("has no folder on"), "{message}");
-    assert_eq!(message, "Project Acme has no folder on test-host");
+    // Starting without direnv wouldn't help, so it isn't marked as direnv's failure.
+    let reply = recv_until(&mut a, |m| matches!(m, ServerMsg::Error { .. }), TIMEOUT).await;
+    assert_eq!(
+        reply,
+        Some(ServerMsg::Error {
+            message: "Project Acme has no folder on test-host".into(),
+            request: Some(9),
+            direnv: false,
+        })
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -541,7 +578,9 @@ async fn a_client_that_did_not_ask_cannot_change_projects() {
     )
     .await;
     match reply {
-        Some(ServerMsg::Error { message, request }) => {
+        Some(ServerMsg::Error {
+            message, request, ..
+        }) => {
             assert_eq!(request, Some(5));
             assert!(message.contains("doesn't support projects"), "{message}");
         }

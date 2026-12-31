@@ -149,6 +149,20 @@ pub enum Outcome {
     FolderMissing(String),
     /// Refused or failed; the message is for the user.
     Failed(String),
+    /// A session of a project didn't start because direnv failed (the message is for the
+    /// user); the same request with `without_direnv` starts it.
+    DirenvFailed(String),
+}
+
+/// Where a new session of a project goes, and how it starts.
+#[derive(Clone, Copy, Debug)]
+pub struct NewSession<'a> {
+    pub project: &'a str,
+    pub task: &'a str,
+    pub cols: u16,
+    pub rows: u16,
+    /// Skip the project's direnv: the user's answer to [`Outcome::DirenvFailed`].
+    pub without_direnv: bool,
 }
 
 #[derive(Default)]
@@ -477,26 +491,19 @@ impl Client {
         self.send(m, Command::CloseIfListed { id, connection });
     }
 
-    /// Starts `command` (empty: a plain shell) as a session of `task` in `project`, at
-    /// `cols`x`rows`. The answer appears in `outcomes` under the returned id: `Spawned(id)`
-    /// or `Failed`. Also sets `spawned`, like `spawn`.
-    pub fn spawn_task(
-        &self,
-        m: usize,
-        project: &str,
-        task: &str,
-        command: &str,
-        cols: u16,
-        rows: u16,
-    ) -> RequestId {
+    /// Starts `command` (empty: a plain shell) as the session `new`. The answer appears in
+    /// `outcomes` under the returned id: `Spawned(id)`, `Failed` or `DirenvFailed`. Also sets
+    /// `spawned`, like `spawn`.
+    pub fn spawn_task(&self, m: usize, new: NewSession, command: &str) -> RequestId {
         self.request(m, |request| ClientMsg::Spawn {
             command: command.to_owned(),
             cwd: None,
-            cols,
-            rows,
-            project: Some(project.to_owned()),
-            task: Some(task.to_owned()),
+            cols: new.cols,
+            rows: new.rows,
+            project: Some(new.project.to_owned()),
+            task: Some(new.task.to_owned()),
             claude: None,
+            without_direnv: new.without_direnv,
             request: Some(request),
         })
     }
@@ -548,46 +555,31 @@ impl Client {
         })
     }
 
-    /// Starts a Claude session of `task` in `project`, at `cols`x`rows`: the helper builds the
-    /// `claude` command line with its hooks. The answer is `Spawned(id)` or `Failed`, like
-    /// `spawn_task`. Only for machines whose helper has `controllers`.
-    pub fn spawn_claude(
-        &self,
-        m: usize,
-        project: &str,
-        task: &str,
-        spawn: ClaudeSpawn,
-        cols: u16,
-        rows: u16,
-    ) -> RequestId {
+    /// Starts the Claude session `new`: the helper builds the `claude` command line with its
+    /// hooks. Answered like `spawn_task`. Only for machines whose helper has `controllers`.
+    pub fn spawn_claude(&self, m: usize, new: NewSession, spawn: ClaudeSpawn) -> RequestId {
         self.request(m, |request| ClientMsg::Spawn {
             command: String::new(),
             cwd: None,
-            cols,
-            rows,
-            project: Some(project.to_owned()),
-            task: Some(task.to_owned()),
+            cols: new.cols,
+            rows: new.rows,
+            project: Some(new.project.to_owned()),
+            task: Some(new.task.to_owned()),
             claude: Some(spawn),
+            without_direnv: new.without_direnv,
             request: Some(request),
         })
     }
 
-    /// Starts a managed Codex session in a project's folder on the chosen machine.
-    pub fn spawn_codex(
-        &self,
-        m: usize,
-        project: &str,
-        task: &str,
-        spawn: CodexSpawn,
-        cols: u16,
-        rows: u16,
-    ) -> RequestId {
+    /// Starts the managed Codex session `new`. Answered like `spawn_task`.
+    pub fn spawn_codex(&self, m: usize, new: NewSession, spawn: CodexSpawn) -> RequestId {
         self.request(m, |request| ClientMsg::SpawnCodex {
-            project: project.to_owned(),
-            task: task.to_owned(),
-            cols,
-            rows,
+            project: new.project.to_owned(),
+            task: new.task.to_owned(),
+            cols: new.cols,
+            rows: new.rows,
             spawn,
+            without_direnv: new.without_direnv,
             request,
         })
     }

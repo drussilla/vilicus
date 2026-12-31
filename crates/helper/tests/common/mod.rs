@@ -332,6 +332,7 @@ impl SecureWs {
             project: None,
             task: None,
             claude: None,
+            without_direnv: false,
             request: None,
         })
         .await;
@@ -485,6 +486,7 @@ pub async fn spawn(ws: &mut Ws, command: &str) -> SessionInfo {
             project: None,
             task: None,
             claude: None,
+            without_direnv: false,
             request: None,
         },
     )
@@ -658,6 +660,7 @@ pub fn spawn_in(project: &str, task: Option<&str>, command: &str, request: u64) 
         project: Some(project.into()),
         task: task.map(str::to_owned),
         claude: None,
+        without_direnv: false,
         request: Some(request),
     }
 }

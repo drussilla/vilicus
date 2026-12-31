@@ -47,7 +47,7 @@ use vilicus_protocol::{
 use vilicus_secure::{Mode, NetworkKey, Opener, Sealer, SecureError, mode_byte, respond};
 
 use crate::{
-    hub::{Hub, Refused, SpawnRequest},
+    hub::{DirenvFailed, Hub, Refused, SpawnRequest},
     join,
     link::HostLink,
     links::{self, Inbound},
@@ -1181,6 +1181,7 @@ async fn run<S: Transport>(
         hello.push(ServerMsg::Error {
             message: why.to_owned(),
             request: None,
+            direnv: false,
         });
     }
     for msg in hello {
@@ -1929,6 +1930,7 @@ async fn handle(
             cols,
             rows,
             spawn,
+            without_direnv,
             request,
         } => {
             let req = SpawnRequest {
@@ -1944,6 +1946,7 @@ async fn handle(
                     from: spawn.from,
                 }),
                 client: Some(this_computer),
+                without_direnv,
                 ..SpawnRequest::default()
             };
             spawn_requested(hub, out.clone(), req, Some(request), list_requests.cloned());
@@ -1957,6 +1960,7 @@ async fn handle(
             project,
             task,
             claude,
+            without_direnv,
             request,
         } => {
             // A window's sessions are workers: the controllers' task names are refused, and a
@@ -1973,6 +1977,7 @@ async fn handle(
                 role: ClaudeRole::Worker,
                 extras: Vec::new(),
                 client: Some(this_computer),
+                without_direnv,
             };
             spawn_requested(hub, out.clone(), req, request, list_requests.cloned());
             None
@@ -2399,7 +2404,9 @@ fn spawn_requested(
             vilicus_protocol::ActionSource::Helper,
             "spawn.complete",
         );
-        let result = match hub.start_slot(req.project.as_deref()).await {
+        // Without direnv there is nothing to queue for.
+        let project = req.project.as_deref().filter(|_| !req.without_direnv);
+        let result = match hub.start_slot(project).await {
             Ok(_slot) => {
                 let spawn_hub = Arc::clone(&hub);
                 blocking(move || spawn_hub.spawn(req)).await
@@ -2445,11 +2452,21 @@ const VILICUS_POSTS_ITSELF: &str = "Only Vilicus itself posts as Vilicus";
 fn spawn_reply(spawned: anyhow::Result<SessionInfo>, request: Option<RequestId>) -> ServerMsg {
     match spawned {
         Ok(session) => ServerMsg::Spawned { session, request },
-        // A refusal is a sentence for the user; anything else is a failure to start.
-        Err(e) => match e.downcast_ref::<Refused>() {
-            Some(Refused(why)) => error_for(why.clone(), request),
-            None => error_for(format!("spawn failed: {e:#}"), request),
-        },
+        // A refusal or direnv's failure is a sentence for the user; anything else is a
+        // failure to start.
+        Err(e) => {
+            if let Some(DirenvFailed(why)) = e.downcast_ref() {
+                ServerMsg::Error {
+                    message: why.clone(),
+                    request,
+                    direnv: true,
+                }
+            } else if let Some(Refused(why)) = e.downcast_ref() {
+                error_for(why.clone(), request)
+            } else {
+                error_for(format!("spawn failed: {e:#}"), request)
+            }
+        }
     }
 }
 
@@ -2610,6 +2627,7 @@ fn error_for(message: impl Into<String>, request: Option<RequestId>) -> ServerMs
     ServerMsg::Error {
         message: message.into(),
         request,
+        direnv: false,
     }
 }
 
@@ -3412,6 +3430,7 @@ mod tests {
             ServerMsg::Error {
                 message,
                 request: None,
+                ..
             } => assert_eq!(message, format!("a screen too large to send: {mib} MiB")),
             _ => panic!("expected an error"),
         }

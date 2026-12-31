@@ -1082,6 +1082,10 @@ pub enum ClientMsg {
         /// background part builds the `claude` command line.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         claude: Option<ClaudeSpawn>,
+        /// Start without loading the project's direnv, whatever its setting (the user's answer
+        /// to an `error` with `direnv`). Older helpers ignore it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        without_direnv: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<RequestId>,
     },
@@ -1091,6 +1095,9 @@ pub enum ClientMsg {
         cols: u16,
         rows: u16,
         spawn: CodexSpawn,
+        /// As in `spawn`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        without_direnv: bool,
         request: RequestId,
     },
     Attach {
@@ -1451,6 +1458,10 @@ pub enum ServerMsg {
         message: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<RequestId>,
+        /// The answer to a spawn whose project environment direnv couldn't load: the same spawn
+        /// with `without_direnv` starts it. Older clients ignore it and show the message.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        direnv: bool,
     },
     Projects {
         projects: Vec<ProjectInfo>,
@@ -2424,6 +2435,7 @@ mod tests {
                         project: "Acme".into(),
                     }),
                 }),
+                without_direnv: true,
                 request: Some(7),
             },
             ClientMsg::Spawn {
@@ -2434,6 +2446,7 @@ mod tests {
                 project: None,
                 task: None,
                 claude: None,
+                without_direnv: false,
                 request: None,
             },
             ClientMsg::ReadTurns {
@@ -2625,6 +2638,7 @@ mod tests {
             ServerMsg::Error {
                 message: "boom".into(),
                 request: Some(7),
+                direnv: true,
             },
             ServerMsg::Projects {
                 projects: vec![ProjectInfo {
@@ -2841,6 +2855,7 @@ mod tests {
             project: None,
             task: None,
             claude: None,
+            without_direnv: false,
             request: None,
         };
         assert_eq!(
@@ -2850,8 +2865,11 @@ mod tests {
         let err = ServerMsg::Error {
             message: "boom".into(),
             request: None,
+            direnv: false,
         };
         assert_eq!(err.to_json(), r#"{"type":"error","message":"boom"}"#);
+        assert_eq!(ServerMsg::from_json(&err.to_json()).unwrap(), err);
+        assert_eq!(ClientMsg::from_json(&spawn.to_json()).unwrap(), spawn);
         let auth = ClientMsg::Auth {
             token: "t".into(),
             protocol: 1,

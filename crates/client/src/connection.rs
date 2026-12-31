@@ -1222,14 +1222,23 @@ impl Link {
                 }
                 _ => false,
             }),
-            ServerMsg::Error { message, request } => {
+            ServerMsg::Error {
+                message,
+                request,
+                direnv,
+            } => {
                 if let Some(request) = request {
                     self.pending.remove(&request);
                 }
                 self.change(|s| {
                     match request {
                         Some(request) => {
-                            s.outcomes.insert(request, Outcome::Failed(message));
+                            let outcome = if direnv {
+                                Outcome::DirenvFailed(message)
+                            } else {
+                                Outcome::Failed(message)
+                            };
+                            s.outcomes.insert(request, outcome);
                         }
                         None => s.last_error = Some(message),
                     }
@@ -1427,6 +1436,7 @@ impl Link {
                     project: None,
                     task: None,
                     claude: None,
+                    without_direnv: false,
                     request: None,
                 }
             }
@@ -2362,6 +2372,7 @@ mod tests {
         f.recv(ServerMsg::Error {
             message: "spawn failed: folder not found: X".into(),
             request: None,
+            direnv: false,
         });
         assert_eq!(
             f.s().last_error.as_deref(),
@@ -2375,6 +2386,7 @@ mod tests {
         f.recv(ServerMsg::Error {
             message: "spawn failed: folder not found: X".into(),
             request: None,
+            direnv: false,
         });
         let before = f.wakes.load(Ordering::SeqCst);
         f.command(Command::Spawn {
@@ -2456,6 +2468,7 @@ mod tests {
                 cols: 100,
                 rows: 30,
                 spawn: Default::default(),
+                without_direnv: false,
                 request,
             },
         };
@@ -2599,6 +2612,7 @@ mod tests {
             project: Some("Alpha".into()),
             task: Some("t".into()),
             claude: Some(spawn.clone()),
+            without_direnv: false,
             request: Some(request),
         };
         f.command(Command::Request {
@@ -2820,17 +2834,28 @@ mod tests {
         f.recv(ServerMsg::Error {
             message: "no such project".into(),
             request: Some(2),
+            direnv: false,
         });
         assert_eq!(
             f.s().outcomes[&2],
             Outcome::Failed("no such project".into())
         );
         assert_eq!(f.s().last_error, None);
+        f.recv(ServerMsg::Error {
+            message: "direnv failed".into(),
+            request: Some(4),
+            direnv: true,
+        });
+        assert_eq!(
+            f.s().outcomes.remove(&4),
+            Some(Outcome::DirenvFailed("direnv failed".into()))
+        );
         f.recv(ServerMsg::Ok { request: 3 });
         assert_eq!(f.s().outcomes[&3], Outcome::Done);
         f.recv(ServerMsg::Error {
             message: "plain".into(),
             request: None,
+            direnv: false,
         });
         assert_eq!(f.s().last_error.as_deref(), Some("plain"));
         assert_eq!(f.s().outcomes.len(), 3);
@@ -2924,6 +2949,7 @@ mod tests {
             project: project.map(Into::into),
             task: task.map(Into::into),
             claude: None,
+            without_direnv: false,
             request: Some(request),
         };
         let refused = [
@@ -3329,6 +3355,7 @@ mod tests {
             project: None,
             task: None,
             claude: None,
+            without_direnv: false,
             request: None,
         };
         send(&out, ClientMsg::List);

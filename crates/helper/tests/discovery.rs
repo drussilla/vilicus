@@ -295,7 +295,9 @@ async fn discover_is_local_only_and_gated() {
         )
         .await;
     match refused {
-        Some(ServerMsg::Error { message, request }) => {
+        Some(ServerMsg::Error {
+            message, request, ..
+        }) => {
             assert_eq!(request, Some(6));
             assert_eq!(message, "only this machine's window can look for machines");
         }

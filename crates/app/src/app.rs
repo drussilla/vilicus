@@ -15,7 +15,9 @@ use eframe::egui::{
 };
 use serde::{Deserialize, Serialize};
 use vilicus_build::{Build, BuildId};
-use vilicus_client::{Client, ConnState, SessionInfo, SessionStatus, Uuid, machines::MachineList};
+use vilicus_client::{
+    Client, ConnState, NewSession, SessionInfo, SessionStatus, Uuid, machines::MachineList,
+};
 #[cfg(not(target_os = "macos"))]
 use vilicus_client::{UPDATE_MAX_SIZE, update::is_local_drive};
 use vilicus_helper::signal::{Signal, Waiter};
@@ -1646,18 +1648,26 @@ impl App {
                 project,
                 name,
                 launch,
+                without_direnv,
                 form,
             }) => {
                 if let Some(client) = &self.client {
+                    let new = NewSession {
+                        project: &project,
+                        task: &name,
+                        cols,
+                        rows,
+                        without_direnv,
+                    };
                     let request = match launch {
                         crate::sidebar::Launch::Claude(spawn) => {
-                            client.spawn_claude(machine, &project, &name, spawn, cols, rows)
+                            client.spawn_claude(machine, new, spawn)
                         }
                         crate::sidebar::Launch::Codex(spawn) => {
-                            client.spawn_codex(machine, &project, &name, spawn, cols, rows)
+                            client.spawn_codex(machine, new, spawn)
                         }
                         crate::sidebar::Launch::Command(command) => {
-                            client.spawn_task(machine, &project, &name, &command, cols, rows)
+                            client.spawn_task(machine, new, &command)
                         }
                     };
                     // The form shows "Starting…" until `take_answers` finds the outcome.

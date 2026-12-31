@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use std::{fs, path::Path, time::Duration};
 use vilicus_helper::{
-    HubConfig, config::set_auto_restore, hosts::HostsConfig, hub::SpawnRequest,
+    HubConfig, config::set_auto_restore, direnv::Direnv, hosts::HostsConfig, hub::SpawnRequest,
     shell::default_shell,
 };
 use vilicus_protocol::{
@@ -292,6 +292,92 @@ async fn resumes_the_exact_conversations_and_can_discard_only_the_failed_remaind
         fs::read_to_string(cold_files.join("workspace.json")).unwrap(),
         "{}"
     );
+}
+
+/// The choice was for that one start: a restore follows the project's setting, also when it
+/// changed meanwhile, and stops at direnv's failure.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn restoring_a_session_started_without_direnv_follows_the_projects_setting() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let (first_dir, cold_dir) = (root.join("first"), root.join("cold"));
+    let config = |markers: &Path| HubConfig {
+        direnv: Direnv {
+            program: root.join("no-direnv-here"),
+            ..Default::default()
+        },
+        ..config(root, markers)
+    };
+    let first = TestHub::new(config(&first_dir));
+    first
+        .set_project(
+            ProjectInfo {
+                name: "Work".into(),
+                description: String::new(),
+                direnv: true,
+                folder: root.display().to_string(),
+                color: "#AABBCC".into(),
+            },
+            None,
+        )
+        .unwrap();
+    let request = SpawnRequest {
+        project: Some("Work".into()),
+        cols: 80,
+        rows: 24,
+        ..Default::default()
+    };
+    let refused = first.spawn(request.clone()).unwrap_err().to_string();
+    assert!(refused.contains("direnv isn't installed"), "{refused}");
+    first
+        .spawn(SpawnRequest {
+            without_direnv: true,
+            ..request
+        })
+        .unwrap();
+    let cold_files = cold_dir.with_added_extension("workspace");
+    fs::create_dir(&cold_files).unwrap();
+    fs::copy(
+        first_dir
+            .with_added_extension("workspace")
+            .join("workspace.json"),
+        cold_files.join("workspace.json"),
+    )
+    .unwrap();
+    first.end_all();
+
+    let cold = TestHub::new(config(&cold_dir));
+    cold.wait_for_hosts(Duration::ZERO);
+    let job = cold.restore_on_startup(&root.join("helper.toml")).unwrap();
+    job.await.unwrap();
+    assert!(cold.list().is_empty(), "restored without direnv unasked");
+    let (addr, _server) = serve_on_any_port(&cold).await;
+    let (mut ws, _) = connect_with_features(addr, TOKEN, &[FEATURE_WORKSPACE_RESTORE]).await;
+    let offer = get_offer(&mut ws).await;
+    assert_eq!(offer.sessions.len(), 1, "still offered");
+    let why = offer.error.clone().unwrap();
+    assert!(why.contains("direnv isn't installed"), "{why}");
+    match decide(&mut ws, &offer, true, 1).await {
+        ServerMsg::Error { message, .. } => {
+            assert!(message.contains("direnv isn't installed"), "{message}");
+        }
+        other => panic!("expected direnv's failure, got {other:?}"),
+    }
+    assert!(cold.list().is_empty());
+
+    // With the project's direnv turned off, the same session comes back.
+    let mut work = cold.projects().remove(0);
+    work.direnv = false;
+    cold.set_project(work, Some("Work".into())).unwrap();
+    let (mut ws, _) = connect_with_features(addr, TOKEN, &[FEATURE_WORKSPACE_RESTORE]).await;
+    let offer = get_offer(&mut ws).await;
+    assert!(matches!(
+        decide(&mut ws, &offer, true, 2).await,
+        ServerMsg::Ok { .. }
+    ));
+    let restored = cold.list();
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0].project.as_deref(), Some("Work"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
