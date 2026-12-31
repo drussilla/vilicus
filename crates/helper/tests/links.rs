@@ -764,20 +764,13 @@ async fn linked_lists_reach_every_member() {
         b.online().contains(&a_id) && b.online().contains(&c_id)
     })
     .await;
-    eventually("A knows C's links", WAIT, || {
+    // B forwards the two lists over separate links. A can hear about C before C hears about A.
+    eventually("A knows B's and C's links, C knows A's", WAIT, || {
         a.hub.links_of(c_id).contains(&b_id)
+            && a.hub.links_of(b_id).contains(&c_id)
+            && c.hub.links_of(a_id).contains(&b_id)
     })
     .await;
-    assert!(
-        a.hub.links_of(b_id).contains(&c_id),
-        "{:?}",
-        a.hub.links_of(b_id)
-    );
-    assert!(
-        c.hub.links_of(a_id).contains(&b_id),
-        "{:?}",
-        c.hub.links_of(a_id)
-    );
     assert!(!a.online().contains(&c_id), "A and C linked after all");
 }
 
