@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use opentelemetry::trace::{Span, Status, TraceContextExt, Tracer, TracerProvider};
 use opentelemetry::{Context, ContextGuard, KeyValue};
+use opentelemetry_http::{Bytes, HttpClient, HttpError, Request, Response};
 use opentelemetry_otlp::{Protocol, WithExportConfig, WithHttpConfig};
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::error::OTelSdkResult;
@@ -106,6 +107,24 @@ fn trace_endpoint(
     Some(url)
 }
 
+// OTLP 0.32's built-in reqwest client uses 0.13. Keep 0.12's ring provider
+// and native certificate roots, including SSL_CERT_FILE for private collectors.
+#[derive(Debug)]
+struct CollectorClient(reqwest::blocking::Client);
+
+#[async_trait::async_trait]
+impl HttpClient for CollectorClient {
+    async fn send_bytes(&self, request: Request<Bytes>) -> Result<Response<Bytes>, HttpError> {
+        let mut response = self.0.execute(request.try_into()?)?.error_for_status()?;
+        let headers = std::mem::take(response.headers_mut());
+        let mut reply = Response::builder()
+            .status(response.status())
+            .body(response.bytes()?)?;
+        *reply.headers_mut() = headers;
+        Ok(reply)
+    }
+}
+
 fn otlp(
     builder: opentelemetry_sdk::trace::TracerProviderBuilder,
     endpoint: reqwest::Url,
@@ -130,7 +149,7 @@ fn otlp(
     let exporter = opentelemetry_otlp::SpanExporter::builder()
         .with_http()
         .with_protocol(Protocol::HttpBinary)
-        .with_http_client(client)
+        .with_http_client(CollectorClient(client))
         .with_endpoint(endpoint.to_string());
     Some(
         builder
@@ -188,7 +207,7 @@ impl SpanExporter for Collector {
         self.exporter.set_resource(resource);
     }
 
-    fn shutdown_with_timeout(&mut self, timeout: Duration) -> OTelSdkResult {
+    fn shutdown_with_timeout(&self, timeout: Duration) -> OTelSdkResult {
         self.exporter.shutdown_with_timeout(timeout)
     }
 }
